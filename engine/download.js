@@ -195,6 +195,7 @@ class Download extends EventEmitter {
       if (this.stopped) throw Object.assign(new Error('paused'), { paused: true });
       await this._finalize();
     } catch (e) {
+      for (let i = 0; this.workers.size && i < 300; i++) await new Promise((r) => setTimeout(r, 10));
       await this._closeFile();
       if (this.stopped || e.paused || e.aborted) {
         this._setStatus('paused');
@@ -458,28 +459,45 @@ class Download extends EventEmitter {
     }
 
     let got = 0;
+    // Coalesce small network chunks into large sequential writes (big throughput win).
+    const FLUSH_AT = 1024 * 1024;
+    let pending = [], pendingLen = 0, lastFlush = Date.now();
+    const flush = async () => {
+      if (!pendingLen) return;
+      let buf = pending.length === 1 ? pending[0] : Buffer.concat(pending, pendingLen);
+      pending = []; pendingLen = 0; lastFlush = Date.now();
+      if (seg.end >= 0) {
+        const room = seg.end - seg.pos + 1; // range may have shrunk after a dynamic split
+        if (room <= 0) return;
+        if (buf.length > room) buf = buf.subarray(0, room);
+      }
+      await this.fh.write(buf, 0, buf.length, seg.pos);
+      // A split may have shrunk seg.end while the write was in flight: never count past the range.
+      seg.pos = seg.end >= 0 ? Math.min(seg.pos + buf.length, seg.end + 1) : seg.pos + buf.length;
+      got += buf.length;
+      this.rec.downloadedBytes = (this.rec.downloadedBytes || 0) + buf.length;
+    };
     try {
       for await (const chunk of res) {
         if (this.stopped || w.killed) break;
         let buf = chunk;
         if (seg.end >= 0) {
-          const room = seg.end - seg.pos + 1;
+          const room = seg.end - (seg.pos + pendingLen) + 1;
           if (room <= 0) break;
           if (buf.length > room) buf = buf.subarray(0, room);
         }
-        await this.ctx.globalLimiter.take(buf.length);
-        await this.limiter.take(buf.length);
+        if (this.ctx.globalLimiter.rate) await this.ctx.globalLimiter.take(buf.length);
+        if (this.limiter.rate) await this.limiter.take(buf.length);
         if (this.stopped || w.killed) break;
-        // the range may have been trimmed by a split while we waited
-        if (seg.end >= 0 && seg.pos + buf.length - 1 > seg.end) buf = buf.subarray(0, seg.end - seg.pos + 1);
-        if (!buf.length) break;
-        await this.fh.write(buf, 0, buf.length, seg.pos);
-        seg.pos += buf.length;
-        got += buf.length;
-        this.rec.downloadedBytes = (this.rec.downloadedBytes || 0) + buf.length;
+        pending.push(buf); pendingLen += buf.length;
+        this._lastData = Date.now(); w.lastData = this._lastData;
+        const slow = this.ctx.globalLimiter.rate || this.limiter.rate;
+        if (pendingLen >= (slow ? 64 * 1024 : FLUSH_AT) || Date.now() - lastFlush > 250) await flush(); // time-based flush keeps resume state fresh
         if (seg.end >= 0 && seg.pos > seg.end) break;
       }
+      await flush(); // also on pause: keep every received byte
     } catch (e) {
+      try { await flush(); } catch (_) { /* ignore */ }
       if (this.stopped || w.killed) throw Object.assign(new Error('killed'), { aborted: true });
       e.progress = got > 0;
       throw e;
