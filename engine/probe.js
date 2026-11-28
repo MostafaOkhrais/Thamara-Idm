@@ -33,12 +33,17 @@ function fromResponse(res, url) {
 
 /** Inspect a URL: size, range support, file name, validators. */
 async function probe(url, opts = {}) {
-  if (/^ftp:/i.test(url)) {
-    const info = await require('./ftp').probe(url, { auth: opts.auth, timeout: opts.timeout });
+  if (/^sftp:/i.test(url)) {
+    const info = await require('./sftp').probe(url, { auth: opts.auth, timeout: opts.timeout, hostKeys: opts.hostKeys });
     info.url = url; info.finalUrl = url; info.category = categorize(info.fileName);
     return info;
   }
-  const common = { proxy: opts.proxy, timeout: opts.timeout || 20000, auth: opts.auth, signal: opts.signal };
+  if (/^ftps?:/i.test(url)) {
+    const info = await require('./ftp').probe(url, { auth: opts.auth, timeout: opts.timeout, insecure: opts.insecureTls });
+    info.url = url; info.finalUrl = url; info.category = categorize(info.fileName);
+    return info;
+  }
+  const common = { proxy: opts.proxy, timeout: opts.timeout || 20000, auth: opts.auth, signal: opts.signal, rejectUnauthorized: !opts.insecureTls };
   const headers = reqHeaders(opts);
   let info = null;
   try {

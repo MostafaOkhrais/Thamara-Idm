@@ -107,6 +107,7 @@ const api = {
   setConnections: (id, n) => manager.setConnections(id, n),
   verify: (id, algo) => manager.verify(id, algo),
   grab: (url, opts) => manager.grab(url, opts),
+  findMedia: (url, headers) => require('../engine/extractor').extract(url, { proxy: manager.settings.proxy.enabled ? manager.settings.proxy : null, auth: manager.loginFor(url), ...(headers || {}) }),
   variants: async (url, headers) => {
     const o = { proxy: manager.settings.proxy.enabled ? manager.settings.proxy : null, headers: require('../engine/probe').reqHeaders({ referer: headers && headers.referer, cookie: headers && headers.cookie, userAgent: headers && headers.userAgent }) };
     try {

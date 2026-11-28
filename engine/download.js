@@ -210,6 +210,7 @@ class Download extends EventEmitter {
     }
     return {
       agents: this._agents,
+      rejectUnauthorized: !this.ctx.getSettings().allowInsecureTls,
       proxy: s.proxy && s.proxy.enabled ? s.proxy : null,
       auth: this.rec.auth,
       timeout: (s.timeout || 30) * 1000,
@@ -352,7 +353,7 @@ class Download extends EventEmitter {
 
   _netOptsForProbe() {
     const o = this._netOpts();
-    return { proxy: o.proxy, auth: o.auth, timeout: o.timeout, signal: o.signal };
+    return { proxy: o.proxy, auth: o.auth, timeout: o.timeout, signal: o.signal, hostKeys: this.ctx.hostKeys, insecureTls: !!this.ctx.getSettings().allowInsecureTls };
   }
 
   _initialSegments(size, conns) {
@@ -465,6 +466,7 @@ class Download extends EventEmitter {
       if (this.stopped || w.killed) throw Object.assign(new Error('killed'), { aborted: true });
       try {
         await this._fetchSegment(w);
+        seg.softTries = 0;
         return;
       } catch (e) {
         if (e instanceof RestartSingle || e.aborted || this.stopped || w.killed) throw e;
@@ -475,6 +477,14 @@ class Download extends EventEmitter {
           this.emit('retry', { id: this.id, error: `connection limit (${e.status}) -> ${this._maxConns} connections`, tries: seg.tries });
           await net.sleep(250, this.abort.signal);
           return;
+        }
+        // A 403 can be a connection limit or our own just-closed sockets still being counted: retry a few times
+        // before concluding the link is really forbidden/expired.
+        if (e.status === 403 && (seg.softTries || 0) < 3) {
+          seg.softTries = (seg.softTries || 0) + 1;
+          this.emit('retry', { id: this.id, error: 'HTTP 403, retrying', tries: seg.softTries });
+          await net.sleep(400 * 2 ** seg.softTries, this.abort.signal);
+          continue;
         }
         if (e.fatal) throw e;
         if (e.progress) seg.tries = 0;
@@ -500,9 +510,11 @@ class Download extends EventEmitter {
       seg.pos = seg.start; // a non-ranged GET always starts at the beginning
     }
     w.lastData = Date.now();
-    const isFtp = /^ftp:/i.test(r.finalUrl || r.url);
+    const curUrl = r.finalUrl || r.url;
+    const isFtp = /^(ftps?|sftp):/i.test(curUrl);
+    const st0 = this.ctx.getSettings();
     const { res, req, statusCode: ftpStatus } = isFtp
-      ? await require('./ftp').open(r.finalUrl || r.url, { pos: ranged ? seg.pos : 0, auth: this.rec.auth, timeout: this._netOpts().timeout })
+      ? await (/^sftp:/i.test(curUrl) ? require('./sftp') : require('./ftp')).open(curUrl, { pos: ranged ? seg.pos : 0, auth: this.rec.auth, timeout: this._netOpts().timeout, insecure: !!st0.allowInsecureTls, hostKeys: this.ctx.hostKeys })
       : await net.open(r.finalUrl || r.url, { ...this._netOpts(), headers });
     w.lastData = Date.now();
     w.res = res;

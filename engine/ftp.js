@@ -4,6 +4,7 @@
  * Each segment uses its own control + data connection, like HTTP ranges. Plain FTP only (no TLS).
  */
 const net = require('net');
+const tls = require('tls');
 const { URL } = require('url');
 
 class FtpError extends Error {
@@ -63,32 +64,55 @@ function tcp(host, port, timeout) {
   });
 }
 
-async function connect(urlStr, { auth, timeout = 20000 } = {}) {
+const tlsOpts = (host, insecure) => ({ servername: net.isIP(host) ? undefined : host, rejectUnauthorized: !insecure, minVersion: 'TLSv1.2' });
+
+async function connect(urlStr, { auth, timeout = 20000, insecure = false } = {}) {
   const u = new URL(urlStr);
-  const ctl = new Control(await tcp(u.hostname.replace(/^\[|\]$/g, ''), Number(u.port) || 21, timeout));
+  const secure = /^ftps:/i.test(u.protocol);                 // ftps:// = explicit TLS (AUTH TLS); port 990 = implicit
+  const implicit = secure && Number(u.port) === 990;
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  let raw = await tcp(host, Number(u.port) || (implicit ? 990 : 21), timeout);
+  if (implicit) raw = await new Promise((res, rej) => { const t = tls.connect({ socket: raw, ...tlsOpts(host, insecure) }, () => res(t)); t.once('error', rej); });
+  let ctl = new Control(raw);
   try {
     const hello = await ctl.reply(timeout);
     if (hello.code !== 220) throw new FtpError(hello.code, hello.text);
+    if (secure && !implicit) {
+      const a = await ctl.cmd('AUTH TLS');
+      if (a.code !== 234) throw new FtpError(a.code, 'server does not support TLS: ' + a.text);
+      raw.removeAllListeners('data'); raw.removeAllListeners('close'); raw.removeAllListeners('error');
+      const t = await new Promise((res, rej) => { const s = tls.connect({ socket: raw, ...tlsOpts(host, insecure) }, () => res(s)); s.once('error', rej); });
+      ctl = new Control(t);
+    }
     const user = (auth && auth.user) || decodeURIComponent(u.username) || 'anonymous';
     const pass = (auth && auth.user ? auth.pass : decodeURIComponent(u.password)) || 'thamara@example.com';
     let r = await ctl.cmd(`USER ${user}`);
     if (r.code === 331) r = await ctl.cmd(`PASS ${pass}`, [2]);
     else if (r.code !== 230) throw new FtpError(r.code, r.text);
+    if (secure) { await ctl.cmd('PBSZ 0', [2]); await ctl.cmd('PROT P', [2]); }
     await ctl.cmd('TYPE I', [2]);
-    return { ctl, path: decodeURIComponent(u.pathname), host: u.hostname.replace(/^\[|\]$/g, '') };
+    return { ctl, secure, insecure, path: decodeURIComponent(u.pathname), host };
   } catch (e) { ctl.close(); throw e; }
+}
+
+/** Data connection; for FTPS it is TLS-wrapped and reuses the control connection's TLS session. */
+async function dataConn(c, port, timeout) {
+  const s = await tcp(c.host, port, timeout);
+  if (!c.secure) return s;
+  const session = c.ctl.sock.getSession ? c.ctl.sock.getSession() : undefined;
+  return new Promise((res, rej) => { const t = tls.connect({ socket: s, session, ...tlsOpts(c.host, c.insecure) }, () => res(t)); t.once('error', rej); });
 }
 
 async function pasvSocket(c, timeout) {
   let r = await c.ctl.cmd('EPSV');
   if (r.code === 229) {
     const m = /\(\|\|\|(\d+)\|\)/.exec(r.text);
-    if (m) return tcp(c.host, Number(m[1]), timeout);
+    if (m) return dataConn(c, Number(m[1]), timeout);
   }
   r = await c.ctl.cmd('PASV', [2]);
   const m = /(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)/.exec(r.text);
   if (!m) throw new FtpError(r.code, 'bad PASV reply');
-  return tcp(c.host, Number(m[5]) * 256 + Number(m[6]), timeout); // always the control host: NAT-safe
+  return dataConn(c, Number(m[5]) * 256 + Number(m[6]), timeout); // always the control host: NAT-safe
 }
 
 /** Size + resume capability. */
@@ -107,8 +131,8 @@ async function probe(urlStr, opts = {}) {
 }
 
 /** Open a data stream starting at byte `pos`. Returns an async-iterable Readable and a destroy handle. */
-async function open(urlStr, { pos = 0, auth, timeout = 20000 } = {}) {
-  const c = await connect(urlStr, { auth, timeout });
+async function open(urlStr, { pos = 0, auth, timeout = 20000, insecure = false } = {}) {
+  const c = await connect(urlStr, { auth, timeout, insecure });
   try {
     if (pos > 0) await c.ctl.cmd(`REST ${pos}`, [350]);
     const data = await pasvSocket(c, timeout);

@@ -119,7 +119,7 @@ class Bridge extends EventEmitter {
     if (req.method === 'GET' && p === '/downloads') return ok({ downloads: this.manager.list() });
     if (req.method === 'POST' && (p === '/add' || p === '/media')) {
       const b = await this._body(req);
-      if (!/^(https?|ftp):\/\//i.test(String(b.url || ''))) return this._json(res, 400, { error: 'invalid url' }, cors);
+      if (!/^(https?|ftps?|sftp):\/\//i.test(String(b.url || ''))) return this._json(res, 400, { error: 'invalid url' }, cors);
       const payload = {
         url: b.url, fileName: b.fileName || undefined, size: b.size,
         headers: { referer: b.referer, cookie: b.cookie, userAgent: b.userAgent },

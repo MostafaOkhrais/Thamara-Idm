@@ -441,3 +441,18 @@ test('secrets are encrypted on disk (settings + downloads) and restored on load'
   assert.equal(fs.statSync(path.join(dataDir, 'secret.key')).mode & 0o077, 0, 'key file is private');
   await srv.close();
 });
+
+test('page media finder: og:video, <source>, escaped script URLs; ignores images', async () => {
+  const { srv } = await setup();
+  const { extract } = require('../engine/extractor');
+  const r = await extract(srv.base + '/media-page.html');
+  const urls = r.items.map((i) => i.url);
+  assert.equal(r.title, 'Demo & Page');
+  assert.ok(urls.includes(srv.base + '/video.mp4'));
+  assert.ok(urls.includes(srv.base + '/clips/a.webm'));
+  assert.ok(urls.includes('http://127.0.0.1:1/live/master.m3u8?t=1&x=2'), urls.join(','));
+  assert.ok(urls.includes(srv.base + '/drm-file.mpd') === false, 'plain <a> links are not scraped');
+  assert.ok(!urls.some((u) => /pic\.png/.test(u)));
+  assert.equal(r.items.find((i) => /m3u8/.test(i.url)).type, 'hls');
+  await srv.close();
+});

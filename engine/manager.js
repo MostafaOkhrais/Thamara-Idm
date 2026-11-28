@@ -36,6 +36,7 @@ const DEFAULT_SETTINGS = {
   captureExtensions: ['zip', 'rar', '7z', 'gz', 'tgz', 'bz2', 'xz', 'tar', 'iso', 'img', 'exe', 'msi', 'msix', 'dmg', 'pkg', 'deb', 'rpm', 'apk', 'appimage', 'jar', 'pdf', 'epub', 'mp3', 'm4a', 'wav', 'flac', 'ogg', 'mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'mpg', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'csv', 'torrent', 'bin'],
   captureMinSizeKB: 0,
   queues: [{ id: 'main', name: { ar: 'الطابور الرئيسي', en: 'Main queue' } }],
+  allowInsecureTls: false, // accept self-signed certificates for FTPS (off by default)
   siteLogins: [], // [{ host, user, pass }] applied automatically to matching hosts
   captureAll: false,      // capture every http(s) download, not just the listed types
   excludeSites: [],       // hosts the extension must never intercept (suffix match)
@@ -57,6 +58,15 @@ class Manager extends EventEmitter {
     this.takenPaths = new Set();
     this.queueRunning = false;
     this.runningQueues = new Set();
+    this.hostKeys = {
+      file: path.join(this.dataDir, 'known_hosts.json'), map: {},
+      /** Trust on first use: remember the SSH host key fingerprint, refuse if it later changes. */
+      check: (id, fp) => {
+        const k = this.hostKeys.map[id];
+        if (!k) { this.hostKeys.map[id] = fp; try { fs.writeFileSync(this.hostKeys.file, JSON.stringify(this.hostKeys.map, null, 2), { mode: 0o600 }); } catch (_) { /* ignore */ } return true; }
+        return k === fp;
+      },
+    };
     this.schedules = [];
     this._saveTimer = null;
     this._lastScheduleKey = {};
@@ -71,6 +81,7 @@ class Manager extends EventEmitter {
       this.settings = { ...DEFAULT_SETTINGS, ...s, proxy: { ...DEFAULT_SETTINGS.proxy, ...(s.proxy || {}) } };
       this._decryptSettings(this.settings);
     } catch (_) { /* first run */ }
+    try { this.hostKeys.map = JSON.parse(await fsp.readFile(this.hostKeys.file, 'utf8')); } catch (_) { /* none yet */ }
     this.globalLimiter.setRate(this.settings.speedLimit * 1024);
     try {
       const data = JSON.parse(await fsp.readFile(path.join(this.dataDir, 'downloads.json'), 'utf8'));
@@ -100,6 +111,7 @@ class Manager extends EventEmitter {
 
   _ctx() {
     return {
+      hostKeys: this.hostKeys,
       getSettings: () => this.settings, closing: () => this._closing, globalLimiter: this.globalLimiter, takenPaths: this.takenPaths,
       resolveDir: (name) => { const category = categorize(name, this.settings.categories); return { category, dir: this.categoryDir(category) }; },
     };
@@ -182,6 +194,7 @@ class Manager extends EventEmitter {
   async probe(url, opts = {}) {
     const s = this.settings;
     const info = await probe(url, {
+      hostKeys: this.hostKeys, insecureTls: !!this.settings.allowInsecureTls,
       auth: this.loginFor(url),
       ...opts,
       proxy: s.proxy.enabled ? s.proxy : null,
@@ -198,7 +211,7 @@ class Manager extends EventEmitter {
    */
   async add(o) {
     const url = String(o.url || '').trim();
-    if (!/^(https?|ftp):\/\//i.test(url)) throw new Error('Unsupported or invalid URL');
+    if (!/^(https?|ftps?|sftp):\/\//i.test(url)) throw new Error('Unsupported or invalid URL');
     const isDash = o.type === 'dash' || /\.mpd(\?|$)/i.test(url);
     const isHls = !isDash && (o.type === 'hls' || /\.m3u8(\?|$)/i.test(url));
     let fileName = o.fileName ? sanitizeName(o.fileName) : fileNameFrom({ url });

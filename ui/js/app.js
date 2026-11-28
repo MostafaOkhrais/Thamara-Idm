@@ -277,7 +277,7 @@
   window.addEventListener('drop', (e) => {
     e.preventDefault(); dragDepth = 0; veil.classList.remove('show');
     const txt = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '';
-    const urls = txt.split(/\r?\n/).map((s) => s.trim()).filter((s) => /^(https?|ftp):\/\//i.test(s));
+    const urls = txt.split(/\r?\n/).map((s) => s.trim()).filter((s) => /^(https?|ftps?|sftp):\/\//i.test(s));
     if (urls.length) Dialogs.addDialog(urls.join('\n'));
   });
 

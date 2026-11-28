@@ -59,12 +59,13 @@
     ta.value = prefill || '';
     $('#batch', body).addEventListener('change', (e) => { $('#bhint', body).hidden = !e.target.checked; });
     const ctl = open({ title: t('d_add'), icon: icon_('link', 22), body, buttons: [
+      { label: t('fm_btn'), icon: 'globe', close: false, onClick: async () => { const u = ta.value.trim().split(/\s*\n\s*/)[0]; if (!/^https?:\/\//i.test(u)) { const err = $('#err', body); err.textContent = t('d_invalid'); err.hidden = false; return false; } await findMediaDialog(u); return false; } },
       { label: t('d_paste'), icon: 'copy', grow: true, close: false, onClick: async () => { const c = (await api()('readClipboard')) || ''; ta.value = ta.value ? ta.value + '\n' + c : c; return false; } },
       { label: t('d_cancel') },
       { label: t('d_ok'), kind: 'cta', close: false, disabledWhileRunning: true, onClick: async () => {
         const err = $('#err', body); err.hidden = true;
         let urls = ta.value.split(/\s*\n\s*/).map((s) => s.trim()).filter(Boolean);
-        if (!urls.length || urls.some((u) => !/^(https?|ftp):\/\/\S+$/i.test(u))) { err.textContent = t('d_invalid'); err.hidden = false; return false; }
+        if (!urls.length || urls.some((u) => !/^(https?|ftps?|sftp):\/\/\S+$/i.test(u))) { err.textContent = t('d_invalid'); err.hidden = false; return false; }
         const auth = $('#au', body).value ? { user: $('#au', body).value, pass: $('#ap', body).value } : null;
         if ($('#batch', body).checked) {
           let all = [];
@@ -231,6 +232,21 @@
     open({ title: t('pr_title'), icon: icon_('shield', 22), body, buttons: [
       { label: t('pr_deny'), onClick: () => api()('pairDecision', id, false) },
       { label: t('pr_allow'), kind: 'cta', onClick: () => api()('pairDecision', id, true) },
+    ] });
+  }
+
+  async function findMediaDialog(pageUrl) {
+    let r;
+    try { r = await api()('findMedia', pageUrl); } catch (e) { window.App.toast({ kind: 'bad', title: t('d_checkFail'), sub: pageUrl }); return; }
+    const items = r.items || [];
+    const body = h(`<div style="display:flex;flex-direction:column;gap:12px"><div class="hint">${esc(r.title || pageUrl)}</div>${items.length ? '<div class="listbox" id="fm"></div>' : `<div class="hint">${esc(t('fm_none'))}</div>`}</div>`);
+    if (items.length) $('#fm', body).innerHTML = items.map((i) => `<label><input type="radio" name="fmr" data-u="${esc(i.url)}" data-t="${i.type}"><span class="chip">${esc(i.type.toUpperCase())}</span><span class="mono ltr" style="overflow-wrap:anywhere">${esc(i.url)}</span></label>`).join('');
+    open({ title: t('fm_title'), icon: icon_('globe', 22), body, wide: true, buttons: [
+      { label: t('d_cancel') },
+      ...(items.length ? [{ label: t('d_ok'), kind: 'cta', onClick: async () => {
+        const sel = $('#fm input:checked', body); if (!sel) return false;
+        await fileInfoDialog({ url: sel.dataset.u, type: ['hls', 'dash'].includes(sel.dataset.t) ? sel.dataset.t : undefined, headers: { referer: pageUrl } });
+      } }] : []),
     ] });
   }
 
@@ -404,5 +420,5 @@
     timer = setInterval(() => { left--; if (left <= 0) { clearInterval(timer); api()('powerExecute', action); ctl.close(); } else upd(); }, 1000);
   }
 
-  window.Dialogs = { open, confirmDlg, addDialog, fileInfoDialog, progressDialog, pairDialog, queueDialog, linksDialog, refreshDialog, optionsDialog, schedulerDialog, grabberDialog, powerDialog };
+  window.Dialogs = { open, confirmDlg, addDialog, fileInfoDialog, progressDialog, findMediaDialog, pairDialog, queueDialog, linksDialog, refreshDialog, optionsDialog, schedulerDialog, grabberDialog, powerDialog };
 })();
