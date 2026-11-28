@@ -423,3 +423,21 @@ test('mirrors: when the main URL fails permanently, the download continues from 
   assert.equal(sha(readOut(root, s)), sha(srv.files.small));
   await m.shutdown(); await srv.close();
 });
+
+test('secrets are encrypted on disk (settings + downloads) and restored on load', async () => {
+  const { srv, m, dataDir, root } = await setup({ siteLogins: [{ host: '127.0.0.1', user: 'u', pass: 'S3cretPass-ZZ' }], proxy: { enabled: false, host: '', port: 0, user: 'x', pass: 'ProxyPw-QQ' } });
+  await m.saveSettings();
+  const id = await m.add({ url: srv.base + '/auth.bin', start: false, auth: { user: 'u', pass: 'p' }, headers: { cookie: 'session=CookieVal-YY' } });
+  await m.saveNow();
+  const raw = fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8') + fs.readFileSync(path.join(dataDir, 'downloads.json'), 'utf8');
+  for (const secret of ['S3cretPass-ZZ', 'ProxyPw-QQ', 'CookieVal-YY']) assert.ok(!raw.includes(secret), 'plaintext leaked: ' + secret);
+  assert.ok(raw.includes('enc1:'));
+  const m2 = new Manager({ dataDir, settings: { downloadRoot: root, autoCategorize: false, resumeOnStart: false } }); await m2.init();
+  open.push({ m: m2, srv: { close: async () => {} } });
+  assert.equal(m2.settings.siteLogins[0].pass, 'S3cretPass-ZZ');
+  assert.equal(m2.settings.proxy.pass, 'ProxyPw-QQ');
+  assert.equal(m2.downloads.get(id).rec.headers.cookie, 'session=CookieVal-YY');
+  assert.equal(m2.downloads.get(id).rec.auth.pass, 'p');
+  assert.equal(fs.statSync(path.join(dataDir, 'secret.key')).mode & 0o077, 0, 'key file is private');
+  await srv.close();
+});

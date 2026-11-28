@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { Manager } = require('../engine/manager');
+const { SecretBox } = require('../engine/secrets');
 const { Bridge, DEFAULT_PORT } = require('../engine/bridge');
 const { extOf } = require('../engine/categories');
 
@@ -156,7 +157,11 @@ function startClipboardWatch() {
 }
 
 async function boot() {
-  manager = new Manager({ dataDir: path.join(app.getPath('userData'), 'data') });
+  const { safeStorage } = require('electron');
+  const dataDir = path.join(app.getPath('userData'), 'data');
+  let osBackend = null;
+  try { if (!TEST && safeStorage.isEncryptionAvailable()) osBackend = { encrypt: (s) => safeStorage.encryptString(s), decrypt: (b) => safeStorage.decryptString(b) }; } catch (_) { /* keep file-key backend */ }
+  manager = new Manager({ dataDir, secrets: new SecretBox({ keyFile: path.join(dataDir, 'secret.key'), os: osBackend }) });
   await manager.init();
   let token;
   const tokenFile = path.join(app.getPath('userData'), 'bridge-token');

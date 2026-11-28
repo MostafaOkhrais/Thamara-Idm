@@ -13,6 +13,7 @@ const { Limiter } = require('./throttle');
 const { probe } = require('./probe');
 const { DEFAULT_CATEGORIES, categorize, sanitizeName, fileNameFrom } = require('./categories');
 const { expandPattern } = require('./batch');
+const { SecretBox } = require('./secrets');
 
 const DEFAULT_SETTINGS = {
   language: 'ar',
@@ -46,9 +47,10 @@ const DEFAULT_SETTINGS = {
 function newId() { return crypto.randomBytes(6).toString('hex'); }
 
 class Manager extends EventEmitter {
-  constructor({ dataDir, settings } = {}) {
+  constructor({ dataDir, settings, secrets } = {}) {
     super();
     this.dataDir = dataDir || path.join(os.homedir(), '.thamara-dm');
+    this.secrets = secrets || new SecretBox({ keyFile: path.join(this.dataDir, 'secret.key') });
     this.settings = { ...DEFAULT_SETTINGS, ...(settings || {}) };
     this.downloads = new Map();
     this.globalLimiter = new Limiter(0);
@@ -67,6 +69,7 @@ class Manager extends EventEmitter {
     try {
       const s = JSON.parse(await fsp.readFile(path.join(this.dataDir, 'settings.json'), 'utf8'));
       this.settings = { ...DEFAULT_SETTINGS, ...s, proxy: { ...DEFAULT_SETTINGS.proxy, ...(s.proxy || {}) } };
+      this._decryptSettings(this.settings);
     } catch (_) { /* first run */ }
     this.globalLimiter.setRate(this.settings.speedLimit * 1024);
     try {
@@ -74,6 +77,7 @@ class Manager extends EventEmitter {
       for (const rec of data.downloads || []) {
         // anything that was running when the app died becomes "paused" and can be resumed
         if (['downloading', 'connecting', 'retrying'].includes(rec.status)) { rec.status = 'paused'; rec.wasRunning = true; }
+        this._decryptRec(rec);
         this._register(rec);
       }
       this.schedules = data.schedules || [];
@@ -123,14 +127,36 @@ class Manager extends EventEmitter {
 
   async saveNow() {
     if (this._saveTimer) { clearTimeout(this._saveTimer); this._saveTimer = null; }
-    const data = { version: 1, downloads: [...this.downloads.values()].map((d) => d.rec), schedules: this.schedules };
+    const data = { version: 2, downloads: [...this.downloads.values()].map((d) => this._encryptedRec(d.rec)), schedules: this.schedules };
     const file = path.join(this.dataDir, 'downloads.json');
-    await fsp.writeFile(file + '.tmp', JSON.stringify(data));
+    await fsp.writeFile(file + '.tmp', JSON.stringify(data), { mode: 0o600 });
     await fsp.rename(file + '.tmp', file);
   }
 
   async saveSettings() {
-    await fsp.writeFile(path.join(this.dataDir, 'settings.json'), JSON.stringify(this.settings, null, 2));
+    const s = JSON.parse(JSON.stringify(this.settings));
+    if (s.proxy) s.proxy.pass = this.secrets.encrypt(s.proxy.pass);
+    s.siteLogins = (s.siteLogins || []).map((l) => ({ ...l, pass: this.secrets.encrypt(l.pass) }));
+    const file = path.join(this.dataDir, 'settings.json');
+    await fsp.writeFile(file + '.tmp', JSON.stringify(s, null, 2), { mode: 0o600 });
+    await fsp.rename(file + '.tmp', file);
+  }
+
+  _decryptSettings(s) {
+    if (s.proxy) s.proxy.pass = this.secrets.decrypt(s.proxy.pass);
+    s.siteLogins = (s.siteLogins || []).map((l) => ({ ...l, pass: this.secrets.decrypt(l.pass) }));
+  }
+
+  _encryptedRec(rec) {
+    const c = { ...rec };
+    if (c.auth) c.auth = { ...c.auth, pass: this.secrets.encrypt(c.auth.pass) };
+    if (c.headers && c.headers.cookie) c.headers = { ...c.headers, cookie: this.secrets.encrypt(c.headers.cookie) };
+    return c;
+  }
+
+  _decryptRec(rec) {
+    if (rec.auth) rec.auth.pass = this.secrets.decrypt(rec.auth.pass);
+    if (rec.headers && rec.headers.cookie) rec.headers.cookie = this.secrets.decrypt(rec.headers.cookie);
   }
 
   async updateSettings(patch) {
