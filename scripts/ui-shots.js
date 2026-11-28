@@ -1,0 +1,54 @@
+'use strict';
+// Drives the real Electron app (xvfb) against a local test server and takes screenshots.
+const { _electron: electron } = require('playwright');
+const fs = require('fs'), os = require('os'), path = require('path');
+const { createServer } = require('../test/server');
+const out = process.argv[2] || '/tmp/shots';
+fs.mkdirSync(out, { recursive: true });
+(async () => {
+  const srv = await createServer();
+  srv.state.throttle['/slow.bin'] = 350; srv.state.throttle['/big.bin'] = 25;
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'th-ui-'));
+  const env = { ...process.env, THAMARA_TEST: '1', THAMARA_DATA: data, THAMARA_PORT: '0' };
+  delete env.NODE_OPTIONS;
+  const app = await electron.launch({ executablePath: require('electron'), args: [path.join(__dirname, '..'), '--no-sandbox', '--disable-gpu'], env: { ...env, THAMARA_NOSPLASH: process.env.SPLASH ? '' : '1' } });
+  const page = await app.firstWindow();
+  page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
+  page.on('console', (m) => { if (m.type() === 'error') console.log('CONSOLE', m.text()); });
+  await page.setViewportSize({ width: 1220, height: 760 });
+  const call = (n, ...a) => page.evaluate(([n, a]) => window.thamara.call(n, ...a), [n, a]);
+  const shot = (n) => page.screenshot({ path: path.join(out, n + '.png') });
+  if (process.env.SPLASH) { for (const ms of [250, 500, 800, 1200, 1600, 2100]) { await page.waitForTimeout(ms === 250 ? 250 : 350); await shot('splash-' + ms); } await page.waitForTimeout(900); }
+  await page.waitForSelector('#toolbar .tb');
+  await shot('00-empty-ar-light');
+  await call('add', { url: srv.base + '/slow.bin', fileName: 'ثمرة-تقرير-2026.zip', description: 'Quarterly report', connections: 4 });
+  await call('add', { url: srv.base + '/big.bin', fileName: 'Thamara-Pitch-Deck.pdf', connections: 8 });
+  await call('add', { url: srv.base + '/cd.bin', start: false, queue: true });
+  const ids = (await call('list')).map((d) => d.id);
+  await call('add', { url: srv.base + '/small.bin', fileName: 'brand-assets.zip' });
+  await call('add', { url: srv.base + '/404', fileName: 'missing-file.mp4' });
+  await call('add', { url: srv.base + '/small.bin', fileName: 'تسجيل-اجتماع.mp4', start: false });
+  await page.waitForTimeout(1500);
+  await shot('01-list-ar-light');
+  await page.click('#btnLang'); await page.waitForTimeout(300); await shot('02-list-en-light');
+  await page.click('#btnTheme'); await page.waitForTimeout(300); await shot('03-list-en-dark');
+  await page.click('#btnLang'); await page.waitForTimeout(300); await shot('04-list-ar-dark');
+  await page.click('#btnTheme'); await page.waitForTimeout(200);
+  // dialogs
+  await page.click('[data-tool="add"]'); await page.fill('#urls', srv.base + '/cd.bin'); await shot('05-add-dialog');
+  await page.click('.dlg-foot .btn.cta'); await page.waitForSelector('#fname'); await page.waitForTimeout(300); await shot('06-fileinfo');
+  await page.click('.dlg-foot button:has-text("لاحقاً")'); await page.waitForTimeout(300);
+  await page.dblclick('.row:has-text("تقرير")'); await page.waitForSelector('#segmap'); await page.waitForTimeout(900); await shot('07-progress');
+  await page.keyboard.press('Escape');
+  await page.click('[data-tool="options"]'); await page.waitForTimeout(300); await shot('08-options');
+  await page.click('.tabs button:nth-child(5)'); await page.waitForTimeout(200); await shot('09-options-browser');
+  await page.keyboard.press('Escape');
+  await page.click('[data-tool="scheduler"]'); await page.click('.dlg-foot .btn.grow'); await page.waitForTimeout(200); await shot('10-scheduler');
+  await page.keyboard.press('Escape');
+  await page.click('[data-tool="grabber"]'); await page.waitForTimeout(200); await shot('11-grabber');
+  await page.keyboard.press('Escape');
+  const row = page.locator('.row').first(); await row.click({ button: 'right' }); await page.waitForTimeout(200); await shot('12-context');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(2500); await shot('13-later');
+  await app.close(); await srv.close();
+})().catch((e) => { console.error(e); process.exit(1); });

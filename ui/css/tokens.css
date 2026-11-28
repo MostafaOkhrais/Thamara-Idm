@@ -1,0 +1,77 @@
+/* Thamara brand tokens — values from Brand Identity Guidelines v1.0 (sections 03, 04) */
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 400; font-display: swap; src: url(../fonts/ibm-plex-sans-arabic-arabic-400-normal.woff2) format("woff2"); unicode-range: U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0898-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 500; font-display: swap; src: url(../fonts/ibm-plex-sans-arabic-arabic-500-normal.woff2) format("woff2"); unicode-range: U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0898-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 600; font-display: swap; src: url(../fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2) format("woff2"); unicode-range: U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0898-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 700; font-display: swap; src: url(../fonts/ibm-plex-sans-arabic-arabic-700-normal.woff2) format("woff2"); unicode-range: U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0898-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 400; src: url(../fonts/ibm-plex-sans-arabic-latin-400-normal.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+2074,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 700; src: url(../fonts/ibm-plex-sans-arabic-latin-700-normal.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+2074,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Plus Jakarta Sans"; font-weight: 400; font-display: swap; src: url(../fonts/plus-jakarta-sans-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "Plus Jakarta Sans"; font-weight: 500; font-display: swap; src: url(../fonts/plus-jakarta-sans-latin-500-normal.woff2) format("woff2"); }
+@font-face { font-family: "Plus Jakarta Sans"; font-weight: 600; font-display: swap; src: url(../fonts/plus-jakarta-sans-latin-600-normal.woff2) format("woff2"); }
+@font-face { font-family: "Plus Jakarta Sans"; font-weight: 700; font-display: swap; src: url(../fonts/plus-jakarta-sans-latin-700-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap; src: url(../fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 500; font-display: swap; src: url(../fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2"); }
+
+:root {
+  /* Light mode — 60 / 30 / 10 */
+  --limestone: #F7F5F0;      /* 60% reference surface */
+  --olive: #143326;          /* 30% logo, headings, primary buttons */
+  --terracotta: #C85A32;     /* 10% accent dot / icons / large headings */
+  --terracotta-deep: #A84320;/* small links + CTA with white text (5.52:1) */
+  --ink: #121916;            /* primary text 16.38:1 */
+  --stone: #525C56;          /* secondary text 6.37:1 */
+  --success: #1E7A4C; --warning: #9A580A; --error: #B92B27; --info: #1D5B79;
+
+  --bg: var(--limestone);
+  --surface: #FFFFFF;
+  --surface-2: #EFECE4;      /* derived neutral tint of Warm Limestone */
+  --border: #DCD8CB;
+  --text: var(--ink);
+  --text-2: var(--stone);
+  --accent: var(--terracotta);
+  --accent-text: var(--terracotta-deep);
+  --primary-bg: var(--olive);
+  --primary-fg: #F7F5F0;
+  --cta-bg: var(--terracotta-deep);
+  --cta-fg: #FFFFFF;
+  --sel-bg: #E4EBE5;
+  --hover: #F0EEE7;
+  --shadow: 0 1px 2px rgba(18,25,22,.06), 0 8px 24px rgba(18,25,22,.08);
+  --focus: var(--terracotta-deep);
+  --bar-bg: #E3DFD3;
+  --bar-fill: var(--olive);
+
+  --font-ui: "Plus Jakarta Sans", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-ar: "IBM Plex Sans Arabic", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root[data-theme="dark"] {
+  --bg: #0C1411;             /* Deep Night */
+  --surface: #15221C;        /* Dark Surface */
+  --surface-2: #1B2B24;
+  --border: #24382F;
+  --text: #F2EFE9;           /* Warm Ivory */
+  --text-2: #9FB0A7;         /* Soft Mist */
+  --accent: #E37850;         /* Terracotta Glow */
+  --accent-text: #E37850;
+  --primary-bg: #F2EFE9;
+  --primary-fg: #121916;
+  --cta-bg: #E37850;
+  --cta-fg: #121916;
+  --sel-bg: #1F3328;
+  --hover: #19291F;
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 12px 32px rgba(0,0,0,.45);
+  --focus: #E37850;
+  --bar-bg: #24382F;
+  --bar-fill: #F2EFE9;
+  --success: #34C77B; --warning: #F0A83E; --error: #F0645D; --info: #5BA4CF;
+}
+
+/* Type scale (guidelines §04) — desktop column */
+:root {
+  --fs-display: 56px; --fs-h1: 40px; --fs-h2: 30px; --fs-h3: 22px; --fs-h4: 18px;
+  --fs-body-lg: 18px; --fs-body: 16px; --fs-label: 14px; --fs-caption: 12px;
+}
+html[lang="ar"] { --lh-body: 1.6; --lh-h: 1.25; }
+html[lang="en"] { --lh-body: 1.6; --lh-h: 1.2; }
