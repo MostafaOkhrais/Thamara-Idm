@@ -340,7 +340,7 @@ class Manager extends EventEmitter {
     await dl.pause();
     this.downloads.delete(id);
     this.takenPaths.delete(dl.savePath);
-    const targets = [dl.partPath];
+    const targets = [dl.partPath, dl.partPath + '.v', dl.partPath + '.a'];
     if (deleteFile) targets.push(dl.savePath);
     for (const t of targets) { try { await fsp.rm(t, { force: true }); } catch (_) { /* ignore */ } }
     this.emit('removed', id);
@@ -351,8 +351,9 @@ class Manager extends EventEmitter {
     const dl = this.downloads.get(id);
     if (!dl) return;
     await dl.pause();
-    try { await fsp.rm(dl.partPath, { force: true }); } catch (_) { /* ignore */ }
+    for (const f of [dl.partPath, dl.partPath + '.v', dl.partPath + '.a']) { try { await fsp.rm(f, { force: true }); } catch (_) { /* ignore */ } }
     const r = dl.rec;
+    r.media = null;
     r.segments = []; r.downloadedBytes = 0; r.completedAt = null; r.error = null; r.needsProbe = true;
     r.status = 'paused';
     this.start(id);

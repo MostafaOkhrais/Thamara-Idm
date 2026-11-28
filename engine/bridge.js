@@ -20,12 +20,16 @@ class Bridge extends EventEmitter {
     this.server = null;
     this.pairs = new Map(); // id -> { origin, status, at }
     this.pairLog = [];
+    this.declined = new Map(); // origin -> time: denied or ignored, not asked again for a while
+    this.declineMs = 5 * 60 * 1000;
   }
 
   // ---- one-click pairing: the extension asks, the user approves inside the app ----
   _pairStart(origin) {
     const now = Date.now();
-    for (const [id, p] of this.pairs) if (now - p.at > 120000) this.pairs.delete(id);
+    for (const [id, p] of this.pairs) if (now - p.at > 120000) { if (p.status === 'pending') this.declined.set(p.origin, now); this.pairs.delete(id); } // ignored = declined
+    const d = this.declined.get(origin);
+    if (d && now - d < this.declineMs) throw Object.assign(new Error('pairing was declined recently'), { code: 429 });
     this.pairLog = this.pairLog.filter((t) => now - t < 60000);
     if (this.pairLog.length >= 6) throw Object.assign(new Error('too many pairing requests'), { code: 429 });
     for (const [id, p] of this.pairs) if (p.origin === origin && p.status === 'pending') return id; // one pending per origin
@@ -40,6 +44,7 @@ class Bridge extends EventEmitter {
     const p = this.pairs.get(id);
     if (!p || p.status !== 'pending') return false;
     p.status = allow ? 'approved' : 'denied';
+    if (!allow) this.declined.set(p.origin, Date.now());
     return true;
   }
 

@@ -64,3 +64,26 @@ test('one-click pairing: approval inside the app releases the token; web pages a
     assert.equal((await req(port, { path: '/pair/' + id2, headers: EXT })).json.status, 'denied');
   } finally { await b.stop(); await m.shutdown(); }
 });
+
+test('pairing does not nag: a denied or ignored request is not re-prompted for a while', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'th-pn-'));
+  const m = new Manager({ dataDir: dir, settings: { downloadRoot: dir } }); await m.init();
+  const b = new Bridge(m, { port: 0 }); const port = await b.start();
+  const asked = []; b.on('pair-request', (p) => asked.push(p));
+  const EXT = { origin: 'chrome-extension://nagger' };
+  try {
+    const id = (await req(port, { method: 'POST', path: '/pair', headers: EXT })).json.id;
+    b.decidePair(id, false); // user clicks Deny
+    for (let i = 0; i < 4; i++) assert.equal((await req(port, { method: 'POST', path: '/pair', headers: EXT })).status, 429, 'repeat after deny #' + i);
+    assert.equal(asked.length, 1, 'only one prompt was ever shown');
+    // ignored prompt (expired) also counts as declined
+    const EXT2 = { origin: 'chrome-extension://ignorer' };
+    const id2 = (await req(port, { method: 'POST', path: '/pair', headers: EXT2 })).json.id;
+    b.pairs.get(id2).at -= 200000; // 200 s later nobody answered
+    assert.equal((await req(port, { method: 'POST', path: '/pair', headers: EXT2 })).status, 429);
+    assert.equal(asked.length, 2);
+    // after the cool-down it may ask again
+    b.declined.set('chrome-extension://nagger', Date.now() - 6 * 60 * 1000);
+    assert.equal((await req(port, { method: 'POST', path: '/pair', headers: EXT })).status, 200);
+  } finally { await b.stop(); await m.shutdown(); }
+});

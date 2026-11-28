@@ -12,6 +12,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
+      - name: Install ffmpeg/ffprobe (used by the DASH/HLS tests to generate real streams)
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm ci
       - run: npm test
   package:
@@ -30,6 +32,8 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npx electron-builder ${{ matrix.args }} --publish never
+      - name: Verify the packaged app (bundled ffmpeg runs, store.json is in resources, deps load)
+        run: node scripts/verify-package.js
       - uses: actions/upload-artifact@v4
         with:
           name: thamara-dm-${{ matrix.name }}
@@ -43,6 +47,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cd extension && zip -r ../thamara-dm-extension.zip . -x '*.DS_Store'
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: node scripts/build-extension.js
+      - run: npx web-ext lint --source-dir dist/extension/firefox
       - uses: actions/upload-artifact@v4
-        with: { name: thamara-dm-browser-extension, path: thamara-dm-extension.zip }
+        with: { name: thamara-dm-browser-extension, path: 'dist/extension/*.zip\ndist/extension/*.xpi' }

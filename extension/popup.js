@@ -10,7 +10,7 @@
   $('stx').onclick = () => { if (!$('st').classList.contains('ok')) { $('stx').textContent = tr(L, 'pairing'); api.runtime.sendMessage({ type: 'pair' }, () => location.reload()); } };
   const st = (cls, k) => { $('st').className = 'st ' + cls; $('stx').textContent = tr(L, k); };
   api.runtime.sendMessage({ type: 'ping' }, (r) => {
-    if (r && r.ok) st('ok', 'connected'); else if (!cfg.token) st('bad', 'notPaired'); else if (r && r.error === 'bad-token') st('bad', 'badToken'); else st('bad', 'offline');
+    if (r && r.ok) st('ok', 'connected'); else if (cfg.declined || !cfg.token) st('bad', cfg.declined ? 'connect' : 'notPaired'); else if (r && r.error === 'bad-token') st('bad', 'badToken'); else st('bad', 'offline');
   });
   const [tab] = await new Promise((res) => api.tabs.query({ active: true, currentWindow: true }, res));
   api.runtime.sendMessage({ type: 'getMedia', tabId: tab.id }, (r) => {

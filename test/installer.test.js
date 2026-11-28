@@ -1,7 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { detectBrowsers, policyPlan } = require('../app/extension-installer');
+const { detectBrowsers, policyPlan, storePath } = require('../app/extension-installer');
+const path = require('path');
 
 const store = {
   chrome: { id: 'abcdefghijklmnopabcdefghijklmnop', updateUrl: 'https://clients2.google.com/service/update2/crx', page: 'https://chromewebstore.google.com/detail/x' },
@@ -24,6 +25,13 @@ test('policy plan: Firefox force_installed via distribution/policies.json', () =
   assert.equal(p.file, '/usr/lib/firefox/distribution/policies.json');
   assert.equal(p.json.policies.ExtensionSettings['dm@thamara.tech'].installation_mode, 'force_installed');
   assert.equal(policyPlan('firefox', 'linux', { firefox: { id: 'x', xpi: '' } }, '/f').reason, 'not-published');
+});
+
+test('store.json is found in resources/extension when packaged (not inside app.asar), else in the dev tree', () => {
+  const res = '/opt/app/resources';
+  assert.equal(storePath(res, (f) => f === path.join(res, 'extension', 'store.json')), path.join(res, 'extension', 'store.json'));
+  assert.ok(storePath('/nonexistent', () => false).endsWith(path.join('extension', 'store.json')));
+  assert.ok(require('fs').existsSync(storePath(undefined)), 'dev tree has it');
 });
 
 test('browser detection uses the right per-OS locations', () => {

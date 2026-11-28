@@ -33,9 +33,12 @@ function flash(text, color) {
 }
 
 // ---- 0. automatic pairing (no manual token copy) ----
-async function ensurePaired() {
+async function ensurePaired({ manual = false } = {}) {
   const cfg = await getConfig();
   if (cfg.token) { try { await bridge('/ping'); return true; } catch (e) { if (e.message !== 'bad-token') return false; } }
+  // After a deny / ignored prompt only an explicit click on Connect asks again (never the background alarm).
+  if (cfg.declined && !manual) return false;
+  if (manual) await setConfig({ declined: false });
   return autoPair();
 }
 api.runtime.onInstalled.addListener(() => { ensurePaired(); api.alarms.create('th-pair', { periodInMinutes: 1 }); });
@@ -149,7 +152,7 @@ api.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === 'bypass') { bypassUntil = Date.now() + 6000; return reply({ ok: true }); }
     if (msg.type === 'getMedia') return reply({ media: [...(media.get(msg.tabId) || new Map()).values()] });
     if (msg.type === 'sendMedia') { await send(msg.url, { referer: msg.referer, kind: 'media', pageTitle: msg.title, type: msg.mtype }); return reply({ ok: true }); }
-    if (msg.type === 'pair') { return reply({ ok: await autoPair() }); }
+    if (msg.type === 'pair') { return reply({ ok: await ensurePaired({ manual: true }) }); }
     if (msg.type === 'ping') { try { const r = await bridge('/ping'); return reply({ ok: true, version: r.version }); } catch (e) { return reply({ ok: false, error: e.message }); } }
     if (msg.type === 'tabMediaCount') { const id = sender.tab && sender.tab.id; return reply({ count: (media.get(id) || new Map()).size, lang: (await getConfig()).lang, items: [...(media.get(id) || new Map()).values()] }); }
     reply({});

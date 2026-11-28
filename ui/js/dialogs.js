@@ -227,11 +227,15 @@
     ] });
   }
 
+  const openPairs = new Set();
   function pairDialog({ id, origin }) {
+    if (openPairs.has(origin)) return; // never stack prompts for the same extension
+    openPairs.add(origin);
+    let decided = false;
     const body = h(`<div style="display:flex;flex-direction:column;gap:12px"><p style="margin:0">${esc(t('pr_msg'))}</p><div class="mono hint ltr" style="user-select:text">${esc(origin)}</div></div>`);
-    open({ title: t('pr_title'), icon: icon_('shield', 22), body, buttons: [
-      { label: t('pr_deny'), onClick: () => api()('pairDecision', id, false) },
-      { label: t('pr_allow'), kind: 'cta', onClick: () => api()('pairDecision', id, true) },
+    open({ title: t('pr_title'), icon: icon_('shield', 22), body, onClose: () => { openPairs.delete(origin); if (!decided) api()('pairDecision', id, false); }, buttons: [
+      { label: t('pr_deny'), onClick: () => { decided = true; return api()('pairDecision', id, false); } },
+      { label: t('pr_allow'), kind: 'cta', onClick: () => { decided = true; return api()('pairDecision', id, true); } },
     ] });
   }
 

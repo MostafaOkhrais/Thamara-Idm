@@ -1,7 +1,7 @@
 'use strict';
 /* Shared helpers (extension pages + service worker) */
 const api = (typeof browser !== 'undefined' && browser.runtime) ? browser : chrome;
-const DEFAULTS = { token: '', port: 9614, enabled: true, captureMedia: true, lang: (navigator.language || 'ar').startsWith('ar') ? 'ar' : 'en' };
+const DEFAULTS = { declined: false, pairState: '', token: '', port: 9614, enabled: true, captureMedia: true, lang: (navigator.language || 'ar').startsWith('ar') ? 'ar' : 'en' };
 
 async function getConfig() {
   const s = await new Promise((r) => api.storage.local.get(DEFAULTS, r));
@@ -34,18 +34,21 @@ function autoPair(opts) {
 }
 async function _autoPair({ timeoutMs = 120000 }) {
   try {
+    await setConfig({ pairState: 'asking' });
     const cfg = await getConfig();
     const base = `http://127.0.0.1:${cfg.port}`;
     const r = await fetch(base + '/pair', { method: 'POST' });
+    if (r.status === 429) { await setConfig({ declined: true, pairState: 'declined' }); return false; }
     if (!r.ok) return false;
     const { id } = await r.json();
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
       await new Promise((res) => setTimeout(res, 1500));
       const s = await (await fetch(`${base}/pair/${id}`)).json();
-      if (s.status === 'approved') { await setConfig({ token: s.token }); return true; }
-      if (s.status === 'denied') return false;
+      if (s.status === 'approved') { await setConfig({ token: s.token, declined: false, pairState: 'paired' }); return true; }
+      if (s.status === 'denied') { await setConfig({ declined: true, pairState: 'declined' }); return false; }
     }
+    await setConfig({ declined: true, pairState: 'declined' }); // nobody answered: stop nagging
     return false;
   } catch (_) { return false; }
 }

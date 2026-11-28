@@ -8,7 +8,6 @@
 const fsp = require('fs').promises;
 const { XMLParser } = require('fast-xml-parser');
 const net = require('./net');
-const { downloadTrack, makeProgress } = require('./media');
 const { ffmpegPath, mux } = require('./ffmpeg');
 
 const arr = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]);
@@ -84,7 +83,7 @@ function buildTrack(s, total) {
     };
   }
   // BaseURL only / SegmentBase: the representation is one self-contained file
-  return { init: null, segs: [{ url: base }] };
+  return { init: null, segs: [{ url: base, single: true }] };
 }
 
 function pick(sets, type, quality) {
@@ -113,25 +112,32 @@ async function run(dl) {
   if (!v && !a) throw fatal('No downloadable video/audio representation in the manifest');
   const vt = v && buildTrack(v, total), at = a && buildTrack(a, total);
   if ((v && a) && !ffmpegPath()) throw fatal('This stream has separate audio and video; ffmpeg is required to merge them');
-  const stem = r.fileName.replace(/\.(mpd|mp4|m4s|webm)$/i, '');
-  if (!r.fileNameLocked || !/\.(mp4|mka|m4a)$/i.test(r.fileName)) r.fileName = stem + (v ? '.mp4' : '.m4a');
   const { uniquePath } = require('./download');
-  r.fileName = uniquePath(r.dir, r.fileName, dl.ctx.takenPaths);
+  const { downloadTrack, makeProgress, mediaState } = require('./media');
+  const fresh = !r.media;
+  const media = mediaState(r, [...(vt ? vt.segs.map((x) => x.url) : []), '--audio--', ...(at ? at.segs.map((x) => x.url) : [])]);
+  if (fresh || !media.nameSet) {
+    const stem = r.fileName.replace(/\.(mpd|mp4|m4s|webm)$/i, '');
+    if (!r.fileNameLocked || !/\.(mp4|mka|m4a)$/i.test(r.fileName)) r.fileName = stem + (v ? '.mp4' : '.m4a');
+    r.fileName = uniquePath(r.dir, r.fileName, dl.ctx.takenPaths);
+    media.nameSet = true;
+  } else dl.ctx.takenPaths.add(dl.savePath);
   r.acceptRanges = false;
   const prog = makeProgress(dl, (vt ? vt.segs.length : 0) + (at ? at.segs.length : 0));
   dl._setStatus('downloading');
   const tmpV = dl.partPath + '.v', tmpA = dl.partPath + '.a';
-  try {
-    if (vt) await downloadTrack(dl, { segs: vt.segs, init: vt.init, outPath: tmpV, prog });
-    if (at) await downloadTrack(dl, { segs: at.segs, init: at.init, outPath: tmpA, prog });
-    const inputs = [vt && tmpV, at && tmpA].filter(Boolean);
-    await mux(inputs, dl.partPath, { format: v ? 'mp4' : 'ipod', signal: dl.abort.signal });
-  } finally {
-    for (const f of [tmpV, tmpA]) { try { await fsp.rm(f, { force: true }); } catch (_) { /* ignore */ } }
+  if (media.stage === 'download') {
+    if (vt) await downloadTrack(dl, { segs: vt.segs, init: vt.init, outPath: tmpV, prog, state: media.v });
+    if (at) await downloadTrack(dl, { segs: at.segs, init: at.init, outPath: tmpA, prog, state: media.a });
+    media.stage = 'mux';
   }
+  const inputs = [vt && tmpV, at && tmpA].filter(Boolean);
+  await mux(inputs, dl.partPath, { format: v ? 'mp4' : 'ipod', signal: dl.abort.signal });
+  for (const f of [tmpV, tmpA]) { try { await fsp.rm(f, { force: true }); } catch (_) { /* ignore */ } }
   const st = await fsp.stat(dl.partPath);
   r.size = st.size;
   r.segments = [{ start: 0, end: st.size - 1, pos: st.size }];
+  r.media = null;
   void headers;
 }
 

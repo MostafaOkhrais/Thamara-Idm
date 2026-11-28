@@ -18,7 +18,15 @@ const BROWSERS = {
   firefox: { name: 'Mozilla Firefox', kind: 'firefox', win: ['Mozilla Firefox\\firefox.exe'], mac: ['/Applications/Firefox.app'], linux: ['/usr/lib/firefox/firefox', '/usr/lib64/firefox/firefox', '/opt/firefox/firefox', '/usr/bin/firefox'] },
 };
 
-function loadStore(file = path.join(__dirname, '..', 'extension', 'store.json')) {
+/** Packaged: extension/ is an extraResource (resources/extension), NOT inside app.asar. Dev: ../extension. */
+function storePath(resourcesPath = process.resourcesPath, exists = fs.existsSync) {
+  const candidates = [];
+  if (resourcesPath) candidates.push(path.join(resourcesPath, 'extension', 'store.json'));
+  candidates.push(path.join(__dirname, '..', 'extension', 'store.json'));
+  return candidates.find((f) => exists(f)) || candidates[candidates.length - 1];
+}
+
+function loadStore(file = storePath()) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return {}; }
 }
 
@@ -83,4 +91,4 @@ async function install(browserId, { platform = process.platform, store = loadSto
   return { ok: true, restartBrowser: true };
 }
 
-module.exports = { detectBrowsers, policyPlan, install, loadStore, BROWSERS };
+module.exports = { detectBrowsers, policyPlan, install, loadStore, storePath, BROWSERS };

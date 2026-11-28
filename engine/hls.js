@@ -6,7 +6,6 @@
 const fsp = require('fs').promises;
 const path = require('path');
 const net = require('./net');
-const { downloadTrack, makeProgress } = require('./media');
 const { ffmpegPath, mux } = require('./ffmpeg');
 
 function parseAttrs(line) {
@@ -118,34 +117,45 @@ async function run(dl) {
   const wantMp4 = !!audio || video.isFmp4 || (ff && dl.ctx.getSettings().hlsToMp4 !== false);
   if (audio && !ff) throw Object.assign(new Error('This stream has separate audio and video; ffmpeg is required to merge them'), { fatal: true });
 
-  const stem = r.fileName.replace(/\.(m3u8?|ts|mp4|m4s)$/i, '');
-  const ext = wantMp4 ? '.mp4' : '.ts';
-  if (!r.fileNameLocked || !/\.(ts|mp4)$/i.test(r.fileName)) r.fileName = stem + ext;
+  const { downloadTrack, makeProgress, mediaState } = require('./media');
   const { uniquePath } = require('./download');
-  r.fileName = uniquePath(r.dir, r.fileName, dl.ctx.takenPaths);
+  const fresh = !r.media;
+  const media = mediaState(r, [...video.segs.map((x) => x.url), ...(audio ? ['--audio--', ...audio.segs.map((x) => x.url)] : [])]);
+  if (fresh || !media.nameSet) {
+    const stem = r.fileName.replace(/\.(m3u8?|ts|mp4|m4s)$/i, '');
+    if (!r.fileNameLocked || !/\.(ts|mp4)$/i.test(r.fileName)) r.fileName = stem + (wantMp4 ? '.mp4' : '.ts');
+    r.fileName = uniquePath(r.dir, r.fileName, dl.ctx.takenPaths);
+    media.nameSet = true;
+  } else dl.ctx.takenPaths.add(dl.savePath); // resuming: keep the chosen name
   r.acceptRanges = false;
   const prog = makeProgress(dl, video.segs.length + (audio ? audio.segs.length : 0));
   dl._setStatus('downloading');
 
   const tmpV = dl.partPath + '.v', tmpA = dl.partPath + '.a';
-  try {
-    await downloadTrack(dl, { segs: video.segs, init: video.map, outPath: audio || wantMp4 ? tmpV : dl.partPath, prog });
-    if (audio) await downloadTrack(dl, { segs: audio.segs, init: audio.map, outPath: tmpA, prog });
-    if (audio) await mux([tmpV, tmpA], dl.partPath, { format: 'mp4', signal: dl.abort.signal });
-    else if (wantMp4) await mux([tmpV], dl.partPath, { format: 'mp4', extra: video.isFmp4 ? [] : ['-bsf:a', 'aac_adtstoasc'], signal: dl.abort.signal }).catch(async (e) => {
+  const toTs = !audio && !video.isFmp4 && !wantMp4; // plain HLS without remux: the single track is the output
+  if (media.stage === 'download') {
+    await downloadTrack(dl, { segs: video.segs, init: video.map, outPath: toTs ? dl.partPath : tmpV, prog, state: media.v });
+    if (audio) await downloadTrack(dl, { segs: audio.segs, init: audio.map, outPath: tmpA, prog, state: media.a });
+    media.stage = 'mux';
+  }
+  if (!toTs) {
+    try {
+      if (audio) await mux([tmpV, tmpA], dl.partPath, { format: 'mp4', signal: dl.abort.signal });
+      else await mux([tmpV], dl.partPath, { format: 'mp4', extra: video.isFmp4 ? [] : ['-bsf:a', 'aac_adtstoasc'], signal: dl.abort.signal });
+    } catch (e) {
+      if (audio || video.isFmp4 || dl.stopped) throw e;
       // remux is only cosmetic for plain HLS: keep the raw .ts if ffmpeg objects
-      if (video.isFmp4) throw e;
       try { await fsp.rm(dl.partPath, { force: true }); } catch (_) { /* ignore */ }
       dl.ctx.takenPaths.delete(dl.savePath);
       r.fileName = uniquePath(r.dir, r.fileName.replace(/\.mp4$/i, '.ts'), dl.ctx.takenPaths);
       await fsp.rename(tmpV, dl.partPath);
-    });
-  } finally {
+    }
     for (const f of [tmpV, tmpA]) { try { await fsp.rm(f, { force: true }); } catch (_) { /* ignore */ } }
   }
   const st = await fsp.stat(dl.partPath);
   r.size = st.size;
   r.segments = [{ start: 0, end: st.size - 1, pos: st.size }];
+  r.media = null;
   dl.ctx.takenPaths.add(dl.savePath);
 }
 
