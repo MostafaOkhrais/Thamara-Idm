@@ -1,0 +1,118 @@
+'use strict';
+/* Thamara DM — service worker / event page */
+try { importScripts('common.js'); } catch (_) { /* Firefox event page loads it via manifest scripts */ }
+
+const media = new Map();           // tabId -> Map(url -> item)
+const ours = new Set();            // download ids we re-issued (avoid loops)
+let capCache = { at: 0, exts: [], min: 0 };
+
+const MEDIA_RE = /\.(m3u8|mp4|webm|mkv|mp3|m4a|aac|flac|ogg|mov)(\?|#|$)/i;
+const MEDIA_CT = /^(video\/|audio\/|application\/(vnd\.apple\.mpegurl|x-mpegurl))/i;
+
+async function captureRules() {
+  if (Date.now() - capCache.at < 60000) return capCache;
+  try { const s = await bridge('/settings'); capCache = { at: Date.now(), exts: s.captureExtensions || [], min: (s.captureMinSizeKB || 0) * 1024 }; } catch (_) { /* keep old */ }
+  return capCache;
+}
+function extOf(u) { try { const p = new URL(u).pathname; const i = p.lastIndexOf('.'); return i >= 0 ? p.slice(i + 1).toLowerCase() : ''; } catch (_) { return ''; } }
+
+async function cookieHeader(url) {
+  try { const cs = await api.cookies.getAll({ url }); return cs.map((c) => `${c.name}=${c.value}`).join('; '); } catch (_) { return ''; }
+}
+async function send(url, { referer, fileName, kind = 'add', pageTitle, size } = {}) {
+  const cfg = await getConfig();
+  return bridge(kind === 'media' ? '/media' : '/add', { method: 'POST', body: {
+    url, referer, fileName, size, pageTitle, cookie: await cookieHeader(url), userAgent: navigator.userAgent,
+  } });
+}
+function flash(text, color) {
+  try { api.action.setBadgeText({ text }); api.action.setBadgeBackgroundColor({ color }); setTimeout(() => updateBadge(), 2500); } catch (_) { /* ignore */ }
+}
+
+// ---- 1. intercept browser downloads ----
+api.downloads.onCreated.addListener(async (item) => {
+  try {
+    if (ours.has(item.id)) return;
+    const cfg = await getConfig();
+    if (!cfg.enabled || !cfg.token) return;
+    const url = item.finalUrl || item.url;
+    if (!/^https?:/i.test(url)) return; // blob:, data:, file: are handled by the browser
+    const rules = await captureRules();
+    const e = extOf(url);
+    const named = item.filename ? extOf(item.filename) : '';
+    const big = item.fileSize > 0 && rules.min > 0 && item.fileSize >= rules.min;
+    if (!(rules.exts.includes(e) || rules.exts.includes(named) || big || (item.mime && /octet-stream|zip|x-msdownload/.test(item.mime)))) return;
+    if (rules.min && item.fileSize > 0 && item.fileSize < rules.min && !rules.exts.includes(e)) return;
+    await send(url, { referer: item.referrer, fileName: item.filename ? item.filename.split(/[\\/]/).pop() : undefined, size: item.fileSize });
+    api.downloads.cancel(item.id, () => { api.downloads.erase({ id: item.id }); });
+  } catch (_) { /* app offline or not paired: let the browser keep the download */ }
+});
+
+// ---- 2. context menus ----
+function buildMenus() {
+  api.contextMenus.removeAll(() => {
+    getConfig().then((cfg) => {
+      api.contextMenus.create({ id: 'th-link', title: tr(cfg.lang, 'ctx'), contexts: ['link', 'image', 'video', 'audio'] });
+      api.contextMenus.create({ id: 'th-page', title: tr(cfg.lang, 'ctxPage'), contexts: ['page'] });
+    });
+  });
+}
+api.runtime.onInstalled.addListener(buildMenus);
+api.runtime.onStartup && api.runtime.onStartup.addListener(buildMenus);
+api.contextMenus.onClicked.addListener(async (info, tab) => {
+  try {
+    if (info.menuItemId === 'th-link') {
+      const url = info.linkUrl || info.srcUrl;
+      if (url) await send(url, { referer: info.pageUrl || (tab && tab.url) });
+    } else if (info.menuItemId === 'th-page' && tab) {
+      const list = [...(media.get(tab.id) || new Map()).values()];
+      if (list.length) await send(list[list.length - 1].url, { referer: tab.url, kind: 'media', pageTitle: tab.title });
+      else flash('0', '#B92B27');
+    }
+  } catch (_) { flash('!', '#B92B27'); }
+});
+
+// ---- 3. media sniffing ----
+function addMedia(tabId, item) {
+  if (tabId < 0) return;
+  if (!media.has(tabId)) media.set(tabId, new Map());
+  const m = media.get(tabId);
+  if (m.has(item.url)) return;
+  m.set(item.url, item);
+  if (m.size > 40) m.delete(m.keys().next().value);
+  updateBadge(tabId);
+}
+api.webRequest.onHeadersReceived.addListener((d) => {
+  getConfig().then((cfg) => {
+    if (!cfg.captureMedia || !cfg.token || d.tabId < 0) return;
+    const h = Object.fromEntries((d.responseHeaders || []).map((x) => [x.name.toLowerCase(), x.value]));
+    const ct = (h['content-type'] || '').split(';')[0].trim();
+    const len = parseInt((h['content-range'] || '').split('/')[1] || h['content-length'] || '0', 10) || 0;
+    const isHls = /\.m3u8(\?|$)/i.test(d.url) || /mpegurl/i.test(ct);
+    const looks = MEDIA_CT.test(ct) || MEDIA_RE.test(d.url);
+    if (!looks) return;
+    if (!isHls && len > 0 && len < 300 * 1024) return; // tracking pixels, short UI sounds
+    if (/\.(ts|m4s)(\?|$)/i.test(d.url)) return;      // HLS fragments
+    addMedia(d.tabId, { url: d.url, type: isHls ? 'hls' : ct, size: len, at: Date.now() });
+  });
+}, { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other'] }, ['responseHeaders']);
+api.tabs.onRemoved.addListener((id) => media.delete(id));
+api.tabs.onUpdated.addListener((id, ch) => { if (ch.status === 'loading' && ch.url) { media.delete(id); updateBadge(id); } });
+
+function updateBadge(tabId) {
+  const set = (id) => { const n = (media.get(id) || new Map()).size; try { api.action.setBadgeText({ tabId: id, text: n ? String(n) : '' }); api.action.setBadgeBackgroundColor({ tabId: id, color: '#A84320' }); } catch (_) { /* ignore */ } };
+  if (tabId != null) return set(tabId);
+  api.tabs.query({ active: true, currentWindow: true }, (t) => t[0] && set(t[0].id));
+}
+
+// ---- 4. messages from popup / content script ----
+api.runtime.onMessage.addListener((msg, sender, reply) => {
+  (async () => {
+    if (msg.type === 'getMedia') return reply({ media: [...(media.get(msg.tabId) || new Map()).values()] });
+    if (msg.type === 'sendMedia') { await send(msg.url, { referer: msg.referer, kind: 'media', pageTitle: msg.title }); return reply({ ok: true }); }
+    if (msg.type === 'ping') { try { const r = await bridge('/ping'); return reply({ ok: true, version: r.version }); } catch (e) { return reply({ ok: false, error: e.message }); } }
+    if (msg.type === 'tabMediaCount') { const id = sender.tab && sender.tab.id; return reply({ count: (media.get(id) || new Map()).size, lang: (await getConfig()).lang, items: [...(media.get(id) || new Map()).values()] }); }
+    reply({});
+  })().catch((e) => reply({ ok: false, error: e.message }));
+  return true;
+});

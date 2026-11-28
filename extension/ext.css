@@ -1,0 +1,28 @@
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 400; src: url(fonts/ibm-plex-sans-arabic-arabic-400-normal.woff2) format("woff2"); unicode-range: U+0600-06FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 600; src: url(fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2) format("woff2"); unicode-range: U+0600-06FF,U+200C-200E,U+FB50-FDFF,U+FE70-FEFC; }
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 400; src: url(fonts/ibm-plex-sans-arabic-latin-400-normal.woff2) format("woff2"); unicode-range: U+0000-00FF; }
+@font-face { font-family: "IBM Plex Sans Arabic"; font-weight: 600; src: url(fonts/ibm-plex-sans-arabic-latin-600-normal.woff2) format("woff2"); unicode-range: U+0000-00FF; }
+@font-face { font-family: "Plus Jakarta Sans"; font-weight: 700; src: url(fonts/plus-jakarta-sans-latin-700-normal.woff2) format("woff2"); }
+:root { --bg: #F7F5F0; --surface: #fff; --border: #DCD8CB; --text: #121916; --text2: #525C56; --olive: #143326; --accent: #C85A32; --cta: #A84320; --cta-fg: #fff; --ok: #1E7A4C; --err: #B92B27; --hover: #F0EEE7; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0C1411; --surface: #15221C; --border: #24382F; --text: #F2EFE9; --text2: #9FB0A7; --olive: #F2EFE9; --accent: #E37850; --cta: #E37850; --cta-fg: #121916; --ok: #34C77B; --err: #F0645D; --hover: #19291F; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.6 "Plus Jakarta Sans", "IBM Plex Sans Arabic", system-ui, sans-serif; }
+html[lang=ar] body { font-family: "IBM Plex Sans Arabic", "Plus Jakarta Sans", system-ui, sans-serif; }
+.wrap { width: 340px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.wrap.page { width: min(560px, 100%); margin: 28px auto; padding: 0 16px; }
+header { display: flex; align-items: center; gap: 10px; } header b { font-weight: 700; font-size: 16px; } header img { width: 28px; height: 28px; }
+.st { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-weight: 600; font-size: 13px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text2); } .st.ok .dot { background: var(--ok); } .st.bad .dot { background: var(--err); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+label.chk { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 500; } label.chk input { accent-color: var(--olive); width: 16px; height: 16px; }
+h3 { margin: 0; font-size: 13px; color: var(--text2); font-weight: 600; }
+.item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+.item .u { flex: 1; min-width: 0; direction: ltr; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px ui-monospace, monospace; }
+.item .m { font-size: 11px; color: var(--text2); font-family: ui-monospace, monospace; }
+button.b { height: 32px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+button.b:hover { background: var(--hover); } button.cta { background: var(--cta); color: var(--cta-fg); border-color: transparent; } button.cta:hover { filter: brightness(1.08); }
+input.f { width: 100%; height: 38px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); color: var(--text); padding: 0 12px; font: 13px ui-monospace, monospace; direction: ltr; }
+input.f:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.hint { color: var(--text2); font-size: 12px; } .empty { color: var(--text2); text-align: center; padding: 10px; }
+.links { display: flex; justify-content: space-between; font-size: 12px; } a { color: var(--cta); font-weight: 600; text-decoration: none; }
+@media (prefers-color-scheme: dark) { a { color: var(--accent); } }

@@ -15,6 +15,7 @@ function createServer() {
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
     state.hits.push({ method: req.method, path: p, range: req.headers.range, ifRange: req.headers['if-range'], auth: req.headers.authorization, cookie: req.headers.cookie, referer: req.headers.referer });
+    if (p === '/page.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<html><body><a id="dl" href="/dl.zip" download>get</a><video id="v" src="/video.mp4" controls muted></video></body></html>'); }
     if (p === '/redirect') { res.writeHead(302, { Location: '/big.bin' }); return res.end(); }
     if (p === '/redirect-loop') { res.writeHead(302, { Location: '/redirect-loop' }); return res.end(); }
     if (p === '/404') { res.writeHead(404); return res.end('nope'); }
@@ -22,7 +23,7 @@ function createServer() {
       if (req.headers.authorization !== 'Basic ' + Buffer.from('u:p').toString('base64')) { res.writeHead(401); return res.end(); }
     }
     let key = { '/big.bin': 'big', '/auth.bin': 'small', '/small.bin': 'small', '/norange.bin': 'big', '/nohead.bin': 'big',
-      '/drop.bin': 'big', '/changing.bin': state.changed ? 'changing2' : 'changing', '/slow.bin': 'big', '/cd.bin': 'small', '/limit.bin': 'big', '/unknown.bin': 'small' }[p];
+      '/drop.bin': 'big', '/changing.bin': state.changed ? 'changing2' : 'changing', '/slow.bin': 'big', '/cd.bin': 'small', '/limit.bin': 'big', '/unknown.bin': 'small', '/dl.zip': 'big', '/video.mp4': 'big' }[p];
     if (!key) { res.writeHead(404); return res.end(); }
     const body = files[key];
     const etag = `"${key}"`;
@@ -30,6 +31,8 @@ function createServer() {
     if (req.method === 'HEAD' && p === '/nohead.bin') { res.writeHead(405); return res.end(); }
     const headers = { 'Content-Type': 'application/octet-stream', ETag: etag, 'Last-Modified': 'Wed, 01 Jan 2020 00:00:00 GMT' };
     if (p === '/cd.bin') headers['Content-Disposition'] = "attachment; filename*=UTF-8''%D9%85%D9%84%D9%81%20%D8%AB%D9%85%D8%B1%D8%A9.zip";
+    if (p === '/dl.zip') { headers['Content-Type'] = 'application/zip'; headers['Content-Disposition'] = 'attachment; filename="pack.zip"'; }
+    if (p === '/video.mp4') headers['Content-Type'] = 'video/mp4';
     if (!norange) headers['Accept-Ranges'] = 'bytes';
     let start = 0, end = body.length - 1, status = 200;
     const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
