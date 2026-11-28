@@ -12,6 +12,8 @@ const fsp = fs.promises;
 const path = require('path');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
+const http = require('http');
+const https = require('https');
 const net = require('./net');
 const { probe, reqHeaders } = require('./probe');
 const { Limiter } = require('./throttle');
@@ -21,6 +23,19 @@ const MIN_SPLIT = 256 * 1024;
 const MAX_CONNECTIONS = 32;
 
 class RestartSingle extends Error {}
+
+const TRANSIENT_CODES = new Set(['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND', 'EPIPE', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNABORTED', 'UND_ERR_SOCKET']);
+function isTransient(e) {
+  if (e.code === 'ENOSPC' || e.fatal || e.expired) return false;
+  if (e.status) return e.status >= 500 || [408, 425, 429].includes(e.status);
+  if (e.code && TRANSIENT_CODES.has(e.code)) return true;
+  return /timed out|closed early|reach server|socket hang up|aborted|ECONN/i.test(e.message || '');
+}
+function friendlyError(e) {
+  if (e.code === 'ENOSPC') return 'Disk full — free some space and resume (ENOSPC)';
+  if (e.expired) return 'Link expired — refresh the download address (HTTP ' + e.status + ')';
+  return e.message || String(e);
+}
 
 /** Synchronous on purpose: check + reserve must not interleave with other downloads. */
 function uniquePath(dir, name, taken = new Set()) {
@@ -83,7 +98,7 @@ class Download extends EventEmitter {
       resumable: !!r.acceptRanges, connections: this.workers.size, maxConnections: r.connections,
       createdAt: r.createdAt, completedAt: r.completedAt || null, lastTry: r.lastTry || null,
       description: r.description || '', type: r.type || 'http', speedLimit: r.speedLimit || 0,
-      mime: r.contentType || null, retries: r.retries || 0,
+      mime: r.contentType || null, retries: r.retries || 0, expired: !!r.expired, autoRetries: r.autoRetries || 0,
       segments: (r.segments || []).map((s) => ({ start: s.start, end: s.end, pos: s.pos, active: this._isActive(s) })),
     };
   }
@@ -105,7 +120,8 @@ class Download extends EventEmitter {
 
   /** Start or resume. Resolves when finished/paused/failed (never rejects). */
   start() {
-    if (this._runPromise) return this._runPromise;
+    // A run that is already winding down (stopped but not yet finished) is followed by a fresh start.
+    if (this._runPromise) return this.stopped ? this._runPromise.then(() => this.start()) : this._runPromise;
     this.stopped = false;
     this.abort = new AbortController();
     this.rec.error = null;
@@ -151,8 +167,22 @@ class Download extends EventEmitter {
         const [t1, b1] = this.samples[this.samples.length - 1];
         this.speed = t1 > t0 ? Math.max(0, ((b1 - b0) / (t1 - t0)) * 1000) : 0;
       }
+      this._watchdog(now);
       this.emit('progress', this.snapshot());
     }, 500);
+  }
+
+  /** Kill connections that stopped delivering data; the worker's retry logic reconnects that range only. */
+  _watchdog(now) {
+    const limit = (this.ctx.getSettings().stallSeconds || 15) * 1000;
+    if (this.limiter.rate || this.ctx.globalLimiter.rate) return; // throttled on purpose
+    for (const w of this.workers) {
+      if (w.res && now - w.lastData > limit) {
+        w.lastData = now;
+        const e = new Error('Connection stalled');
+        try { w.res.destroy(e); } catch (_) { /* ignore */ }
+      }
+    }
   }
 
   _stopTicker() {
@@ -174,7 +204,12 @@ class Download extends EventEmitter {
 
   _netOpts() {
     const s = this.ctx.getSettings();
+    if (!this._agents) {
+      const o = { keepAlive: true, maxSockets: (this.rec.connections || 8) + 2, keepAliveMsecs: 15000 };
+      this._agents = { http: new http.Agent(o), https: new https.Agent(o) };
+    }
     return {
+      agents: this._agents,
       proxy: s.proxy && s.proxy.enabled ? s.proxy : null,
       auth: this.rec.auth,
       timeout: (s.timeout || 30) * 1000,
@@ -195,18 +230,29 @@ class Download extends EventEmitter {
       if (this.stopped) throw Object.assign(new Error('paused'), { paused: true });
       await this._finalize();
     } catch (e) {
+      const wasPause = this.stopped || e.paused || e.aborted;
+      // Stop everything still running (an error in one worker must not leave others downloading).
+      this.stopped = true;
+      if (this.abort) this.abort.abort();
+      for (const w of this.workers) this._killWorker(w);
       for (let i = 0; this.workers.size && i < 300; i++) await new Promise((r) => setTimeout(r, 10));
       await this._closeFile();
-      if (this.stopped || e.paused || e.aborted) {
+      if (wasPause) {
         this._setStatus('paused');
       } else {
-        r.error = e.message || String(e);
+        r.error = friendlyError(e);
+        r.transient = isTransient(e);
+        r.expired = !!e.expired;
         r.retries = (r.retries || 0) + 1;
-        this._setStatus('error');
+        const st = this.ctx.getSettings();
+        const willRetry = r.transient && (r.autoRetries || 0) < (st.autoRetryMax == null ? 8 : st.autoRetryMax) && !(this.ctx.closing && this.ctx.closing());
+        this._setStatus(willRetry ? 'retrying' : 'error');
       }
     } finally {
       this.stopped = true;
       this.pausing = false;
+      for (const a of Object.values(this._agents || {})) { try { a.destroy(); } catch (_) { /* ignore */ } }
+      this._agents = null;
       this.emit('progress', this.snapshot());
       this.emit('end', this.snapshot());
     }
@@ -227,7 +273,10 @@ class Download extends EventEmitter {
         info = await probe(r.finalUrl || r.url, { ...this._netOptsForProbe(), ...this._probeHeaderOpts() });
       } catch (e) {
         if (e.aborted) throw e;
-        if (e.status && e.status >= 400 && e.status < 500 && ![408, 429].includes(e.status)) throw e;
+        if (e.status && e.status >= 400 && e.status < 500 && ![408, 429].includes(e.status)) {
+          if ([401, 403, 404, 410].includes(e.status) && r.segments.some((x) => x.pos > x.start)) e.expired = true;
+          throw e;
+        }
         info = null; // network trouble: try to resume with what we know
       }
     }
@@ -270,6 +319,7 @@ class Download extends EventEmitter {
       r.downloadedBytes = 0;
       r.segments = this._initialSegments(r.size, r.acceptRanges ? r.connections : 1);
       r.needsProbe = false;
+      await this._checkDisk(r.size);
       // allocate the target file
       const fh = await fsp.open(this.partPath, 'w');
       if (r.size > 0) await fh.truncate(r.size);
@@ -280,6 +330,19 @@ class Download extends EventEmitter {
       this.fh = await fsp.open(this.partPath, 'r+');
     }
     this._active = r.segments;
+  }
+
+  async _checkDisk(needed) {
+    if (!(needed > 0)) return;
+    try {
+      const st = await fsp.statfs(this.rec.dir);
+      const free = Number(st.bavail) * Number(st.bsize);
+      if (free < needed + 8 * 1024 * 1024) {
+        const e = new Error(`Not enough disk space: need ${needed} bytes, ${free} free`);
+        e.code = 'ENOSPC';
+        throw e;
+      }
+    } catch (e) { if (e.code === 'ENOSPC') throw e; /* statfs unsupported: carry on */ }
   }
 
   _probeHeaderOpts() {
@@ -351,7 +414,7 @@ class Download extends EventEmitter {
   }
 
   _startWorker(seg) {
-    const w = { seg, req: null, res: null, killed: false };
+    const w = { seg, req: null, res: null, killed: false, lastData: Date.now(), sawData: false };
     this.workers.add(w);
     this._worker(w)
       .catch((e) => {
@@ -405,13 +468,17 @@ class Download extends EventEmitter {
         return;
       } catch (e) {
         if (e instanceof RestartSingle || e.aborted || this.stopped || w.killed) throw e;
+        const limited = [403, 429, 503].includes(e.status) && this.workers.size > 1 && this._maxConns > 1 && !w.sawData;
+        if (limited) {
+          // The server dislikes this many parallel sockets: give this slot up and keep the range for later.
+          this._maxConns = Math.max(1, this.workers.size - 1);
+          this.emit('retry', { id: this.id, error: `connection limit (${e.status}) -> ${this._maxConns} connections`, tries: seg.tries });
+          await net.sleep(250, this.abort.signal);
+          return;
+        }
         if (e.fatal) throw e;
         if (e.progress) seg.tries = 0;
         seg.tries++;
-        if (e.status === 429 || e.status === 503) {
-          // Server dislikes parallel connections: back off to fewer connections.
-          if (this._maxConns > 1 && this.workers.size > 1) this._maxConns = Math.max(1, this._maxConns - 1);
-        }
         if (seg.tries > maxRetries) throw e;
         this.emit('retry', { id: this.id, error: e.message, tries: seg.tries });
         const retryAfter = e.retryAfter ? e.retryAfter * 1000 : 0;
@@ -432,7 +499,9 @@ class Download extends EventEmitter {
     } else {
       seg.pos = seg.start; // a non-ranged GET always starts at the beginning
     }
+    w.lastData = Date.now();
     const { res, req } = await net.open(r.finalUrl || r.url, { ...this._netOpts(), headers });
+    w.lastData = Date.now();
     w.res = res;
     w.req = req;
     const sc = res.statusCode;
@@ -442,6 +511,7 @@ class Download extends EventEmitter {
       const ra = parseInt(res.headers['retry-after'], 10);
       if (ra > 0) e.retryAfter = Math.min(ra, 60);
       if (sc === 416 && ranged) throw new RestartSingle();
+      if ([401, 403, 404, 410].includes(sc) && (seg.pos > seg.start || this.rec.downloadedBytes > 0 || this.rec.segments.some((x) => x.pos > x.start))) e.expired = true;
       if (sc >= 400 && sc < 500 && ![408, 425, 429].includes(sc)) e.fatal = true;
       throw e;
     }
@@ -490,7 +560,7 @@ class Download extends EventEmitter {
         if (this.limiter.rate) await this.limiter.take(buf.length);
         if (this.stopped || w.killed) break;
         pending.push(buf); pendingLen += buf.length;
-        this._lastData = Date.now(); w.lastData = this._lastData;
+        this._lastData = Date.now(); w.lastData = this._lastData; w.sawData = true;
         const slow = this.ctx.globalLimiter.rate || this.limiter.rate;
         if (pendingLen >= (slow ? 64 * 1024 : FLUSH_AT) || Date.now() - lastFlush > 250) await flush(); // time-based flush keeps resume state fresh
         if (seg.end >= 0 && seg.pos > seg.end) break;

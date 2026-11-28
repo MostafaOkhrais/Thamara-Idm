@@ -191,6 +191,21 @@
     return ctl;
   }
 
+  // ---------- Refresh address ----------
+  function refreshDialog(id) {
+    const body = h(`<div style="display:flex;flex-direction:column;gap:14px"><div class="hint">${esc(t('rf_hint'))}</div>
+      <div class="field"><label>${esc(t('rf_new'))}</label><input type="text" id="rfu" class="in ltr"></div><div id="rfe" class="err-box" hidden></div></div>`);
+    open({ title: t('rf_title'), icon: icon_('link', 22), body, buttons: [
+      { label: t('d_cancel') },
+      { label: t('d_ok'), kind: 'cta', close: false, onClick: async (ctl) => {
+        const u = $('#rfu', body).value.trim(); const e = $('#rfe', body); e.hidden = true;
+        if (!/^https?:\/\//i.test(u)) { e.textContent = t('d_invalid'); e.hidden = false; return false; }
+        try { await api()('refreshUrl', id, u); ctl.close(); } catch (err) { e.textContent = String(err.message).replace(/^Error invoking remote method 'api': Error: /, ''); e.hidden = false; }
+        return false;
+      } },
+    ] });
+  }
+
   // ---------- Options ----------
   async function optionsDialog() {
     const s = JSON.parse(JSON.stringify(await api()('settings')));
@@ -211,6 +226,9 @@
         <div class="field"><label>${esc(t('o_speed'))}</label><input type="number" id="o_speed" min="0" step="100" class="in"></div></div>
         <div class="row2"><div class="field"><label>${esc(t('o_retries'))}</label><input type="number" id="o_retries" min="0" max="30" class="in"></div>
         <div class="field"><label>${esc(t('o_timeout'))}</label><input type="number" id="o_timeout" min="5" max="300" class="in"></div></div>
+        <div class="row3"><div class="field"><label>${esc(t('o_stall'))}</label><input type="number" id="o_stall" min="5" max="300" class="in"></div>
+        <div class="field"><label>${esc(t('o_autoretry'))}</label><input type="number" id="o_ar" min="0" max="50" class="in"></div>
+        <label class="check" style="align-self:end;min-height:38px"><input type="checkbox" id="o_rs"> ${esc(t('o_resumestart'))}</label></div>
         <div class="field"><label>${esc(t('o_ua'))}</label><input type="text" id="o_ua" class="in ltr"></div>
         <label class="check"><input type="checkbox" id="o_proxy"> ${esc(t('o_proxy'))}</label>
         <div class="row3"><div class="field"><label>${esc(t('o_phost'))}</label><input type="text" id="o_phost" class="in ltr"></div>
@@ -241,7 +259,7 @@
       const g = (id) => $('#' + id, body);
       if (!g) return;
       if (g('o_lang')) { s.language = g('o_lang').value; s.theme = g('o_theme').value; s.clipboardMonitor = g('o_clip').checked; s.notifications = g('o_notif').checked; s.runOnStartup = g('o_startup').checked; s.closeToTray = g('o_tray').checked; s.postCommand = g('o_post').value.trim(); }
-      if (g('o_conn')) { s.connections = Number(g('o_conn').value); s.maxConcurrent = Number(g('o_maxc').value); s.speedLimit = Math.max(0, Number(g('o_speed').value) || 0); s.retries = Number(g('o_retries').value); s.timeout = Number(g('o_timeout').value); s.userAgent = g('o_ua').value.trim();
+      if (g('o_conn')) { s.connections = Number(g('o_conn').value); s.maxConcurrent = Number(g('o_maxc').value); s.speedLimit = Math.max(0, Number(g('o_speed').value) || 0); s.retries = Number(g('o_retries').value); s.timeout = Number(g('o_timeout').value); s.userAgent = g('o_ua').value.trim(); s.stallSeconds = Number(g('o_stall').value) || 15; s.autoRetryMax = Number(g('o_ar').value); s.resumeOnStart = g('o_rs').checked;
         s.proxy = { enabled: g('o_proxy').checked, host: g('o_phost').value.trim(), port: Number(g('o_pport').value) || 0, user: g('o_puser').value, pass: g('o_ppass').value }; }
       if (g('o_root')) { s.downloadRoot = g('o_root').value.trim(); s.autoCategorize = g('o_autocat').checked; }
       if (g('o_ext')) { s.captureExtensions = g('o_ext').value.split(/[\s,]+/).map((x) => x.replace(/^\./, '').toLowerCase()).filter(Boolean); s.captureMinSizeKB = Number(g('o_min').value) || 0; }
@@ -249,7 +267,7 @@
     const fill = () => {
       const g = (id) => $('#' + id, body);
       if (g('o_lang')) { g('o_lang').value = s.language; g('o_theme').value = s.theme; g('o_clip').checked = s.clipboardMonitor; g('o_notif').checked = s.notifications; g('o_startup').checked = !!s.runOnStartup; g('o_tray').checked = s.closeToTray !== false; g('o_post').value = s.postCommand || ''; }
-      if (g('o_conn')) { g('o_conn').value = String(s.connections); g('o_maxc').value = s.maxConcurrent; g('o_speed').value = s.speedLimit; g('o_retries').value = s.retries; g('o_timeout').value = s.timeout; g('o_ua').value = s.userAgent || '';
+      if (g('o_conn')) { g('o_conn').value = String(s.connections); g('o_maxc').value = s.maxConcurrent; g('o_speed').value = s.speedLimit; g('o_retries').value = s.retries; g('o_timeout').value = s.timeout; g('o_ua').value = s.userAgent || ''; g('o_stall').value = s.stallSeconds || 15; g('o_ar').value = s.autoRetryMax; g('o_rs').checked = s.resumeOnStart !== false;
         g('o_proxy').checked = s.proxy.enabled; g('o_phost').value = s.proxy.host; g('o_pport').value = s.proxy.port || ''; g('o_puser').value = s.proxy.user || ''; g('o_ppass').value = s.proxy.pass || ''; }
       if (g('o_root')) { g('o_root').value = s.downloadRoot; g('o_autocat').checked = s.autoCategorize; g('o_browse').addEventListener('click', async () => { const f = await api()('pickFolder'); if (f) g('o_root').value = f; }); }
       if (g('o_ext')) { g('o_ext').value = s.captureExtensions.join(', '); g('o_min').value = s.captureMinSizeKB || 0; }
@@ -338,5 +356,5 @@
     timer = setInterval(() => { left--; if (left <= 0) { clearInterval(timer); api()('powerExecute', action); ctl.close(); } else upd(); }, 1000);
   }
 
-  window.Dialogs = { open, confirmDlg, addDialog, fileInfoDialog, progressDialog, optionsDialog, schedulerDialog, grabberDialog, powerDialog };
+  window.Dialogs = { open, confirmDlg, addDialog, fileInfoDialog, progressDialog, refreshDialog, optionsDialog, schedulerDialog, grabberDialog, powerDialog };
 })();

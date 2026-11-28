@@ -24,6 +24,10 @@ const DEFAULT_SETTINGS = {
   speedLimit: 0, // KB/s, 0 = unlimited
   retries: 6,
   timeout: 30,
+  stallSeconds: 15,
+  autoRetryMax: 8,        // automatic re-attempts after transient failures (network, 5xx)
+  autoRetryDelayMs: 5000, // base delay, doubles each attempt (max 2 min)
+  resumeOnStart: true,    // resume downloads that were running when the app closed
   userAgent: '',
   proxy: { enabled: false, host: '', port: 0, user: '', pass: '' },
   clipboardMonitor: true,
@@ -64,25 +68,30 @@ class Manager extends EventEmitter {
       const data = JSON.parse(await fsp.readFile(path.join(this.dataDir, 'downloads.json'), 'utf8'));
       for (const rec of data.downloads || []) {
         // anything that was running when the app died becomes "paused" and can be resumed
-        if (['downloading', 'connecting'].includes(rec.status)) rec.status = 'paused';
+        if (['downloading', 'connecting', 'retrying'].includes(rec.status)) { rec.status = 'paused'; rec.wasRunning = true; }
         this._register(rec);
       }
       this.schedules = data.schedules || [];
     } catch (_) { /* nothing persisted yet */ }
+    if (this.settings.resumeOnStart) {
+      for (const d of this.downloads.values()) if (d.rec.wasRunning) { d.rec.wasRunning = false; d.start(); }
+    }
     this._scheduler = setInterval(() => this._tickScheduler(), 15000);
     if (this._scheduler.unref) this._scheduler.unref();
     return this;
   }
 
   async shutdown() {
+    this._closing = true;
     clearInterval(this._scheduler);
+    for (const d of this.downloads.values()) if (d._retryTimer) clearTimeout(d._retryTimer);
     await this.pauseAll();
     await this.saveNow();
   }
 
   _ctx() {
     return {
-      getSettings: () => this.settings, globalLimiter: this.globalLimiter, takenPaths: this.takenPaths,
+      getSettings: () => this.settings, closing: () => this._closing, globalLimiter: this.globalLimiter, takenPaths: this.takenPaths,
       resolveDir: (name) => { const category = categorize(name, this.settings.categories); return { category, dir: this.categoryDir(category) }; },
     };
   }
@@ -197,19 +206,23 @@ class Manager extends EventEmitter {
     const dl = this.downloads.get(id);
     if (!dl) throw new Error('Unknown download');
     if (dl.running || dl.rec.status === 'completed') return;
+    if (dl._retryTimer) { clearTimeout(dl._retryTimer); dl._retryTimer = null; }
     dl.rec.queued = false;
+    dl.rec.autoRetries = 0;
     dl.start();
   }
 
   async pause(id) {
     const dl = this.downloads.get(id);
     if (!dl) return;
+    if (dl._retryTimer) { clearTimeout(dl._retryTimer); dl._retryTimer = null; }
+    if (dl.rec.status === 'retrying') { dl._setStatus('paused'); return; }
     if (dl.rec.status === 'queued') { dl.rec.queued = false; dl._setStatus('paused'); return; }
     await dl.pause();
   }
 
   async pauseAll() {
-    await Promise.all([...this.downloads.values()].map((d) => (d.rec.status === 'queued' ? this.pause(d.id) : d.pause())));
+    await Promise.all([...this.downloads.values()].map((d) => (['queued', 'retrying'].includes(d.rec.status) ? this.pause(d.id) : d.pause())));
   }
 
   /** Move a download to the queue (status queued) — processed by startQueue. */
@@ -263,6 +276,28 @@ class Manager extends EventEmitter {
     this.start(id);
   }
 
+  /**
+   * IDM-style "refresh download address": give an expired/changed link a new URL while keeping the
+   * already downloaded segments. Accepted only if it is the same file (size + ETag/Last-Modified).
+   */
+  async refreshUrl(id, newUrl, headers) {
+    const dl = this.downloads.get(id);
+    if (!dl) throw new Error('Unknown download');
+    if (dl.rec.status === 'completed') throw new Error('Already completed');
+    await dl.pause();
+    const r = dl.rec;
+    const info = await this.probe(newUrl, { referer: headers && headers.referer, cookie: headers && headers.cookie, userAgent: headers && headers.userAgent, auth: r.auth });
+    if (r.size >= 0 && info.size >= 0 && info.size !== r.size) throw new Error('The new address points to a different file (size differs)');
+    if (r.etag && info.etag && r.etag !== info.etag) throw new Error('The new address points to a different file (ETag differs)');
+    if (!r.etag && r.lastModified && info.lastModified && r.lastModified !== info.lastModified) throw new Error('The new address points to a different file (date differs)');
+    r.url = newUrl; r.finalUrl = info.finalUrl || newUrl; r.expired = false; r.error = null; r.autoRetries = 0;
+    if (headers) r.headers = { ...r.headers, ...headers };
+    r.status = 'paused';
+    this._scheduleSave();
+    this.start(id);
+    return true;
+  }
+
   async verify(id, algo = 'sha256') {
     const dl = this.downloads.get(id);
     if (!dl) throw new Error('Unknown download');
@@ -281,7 +316,13 @@ class Manager extends EventEmitter {
     this._scheduleSave();
     if (snap.status === 'completed') {
       this.emit('completed', snap);
+      dl.rec.autoRetries = 0;
       this._runPostCommand(dl);
+    } else if (snap.status === 'retrying') {
+      const n = dl.rec.autoRetries = (dl.rec.autoRetries || 0) + 1;
+      const delay = Math.min(120000, this.settings.autoRetryDelayMs * 2 ** (n - 1));
+      dl._retryTimer = setTimeout(() => { dl._retryTimer = null; if (dl.rec.status === 'retrying') dl.start(); }, delay);
+      if (dl._retryTimer.unref) dl._retryTimer.unref();
     } else if (snap.status === 'error') {
       this.emit('failed', snap);
     }

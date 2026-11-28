@@ -207,6 +207,7 @@
       if (d.status !== 'queued' && !['downloading', 'connecting'].includes(d.status)) items.push(['queue', 'm_queue', () => api('enqueue', id)]);
       items.push(['folder', 'm_folder', () => api('showInFolder', id)]);
     }
+    if (d.status !== 'completed') items.push(['link', 'm_refresh', () => Dialogs.refreshDialog(id)]);
     items.push('-', ['copy', 'm_copy', () => api('copyText', d.url)], ['info', 'm_props', () => openProgress(id)], ['refresh', 'm_redo', () => api('redownload', id)]);
     if (d.status === 'completed') items.push(['shield', 'm_verify', () => openProgress(id)]);
     items.push('-', ['trash', 'm_remove', async () => { await api('remove', id, false); }], ['trash', 'm_removeFile', async () => { await api('remove', id, true); }]);

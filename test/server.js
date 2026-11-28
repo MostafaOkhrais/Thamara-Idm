@@ -9,8 +9,9 @@ function createServer() {
     small: crypto.randomBytes(50 * 1024),
     changing: crypto.randomBytes(2 * 1024 * 1024),
     changing2: crypto.randomBytes(2 * 1024 * 1024),
+    capped: crypto.randomBytes(2 * 1024 * 1024),
   };
-  const state = { dropOnce: new Set(), changed: false, hits: [], limitConns: 0, active: 0, throttle: {}, maxActive: 0 };
+  const state = { token: 'ok1', failN: 0, stalled: false, dropOnce: new Set(), changed: false, hits: [], limitConns: 0, active: 0, throttle: {}, maxActive: 0 };
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     const p = url.pathname;
@@ -22,9 +23,13 @@ function createServer() {
     if (p === '/auth.bin') {
       if (req.headers.authorization !== 'Basic ' + Buffer.from('u:p').toString('base64')) { res.writeHead(401); return res.end(); }
     }
+    const m0 = !!req.headers.range;
     let key = { '/big.bin': 'big', '/auth.bin': 'small', '/small.bin': 'small', '/norange.bin': 'big', '/nohead.bin': 'big',
-      '/drop.bin': 'big', '/changing.bin': state.changed ? 'changing2' : 'changing', '/slow.bin': 'big', '/cd.bin': 'small', '/limit.bin': 'big', '/unknown.bin': 'small', '/dl.zip': 'big', '/video.mp4': 'big', '/lie.bin': 'big' }[p];
+      '/drop.bin': 'big', '/changing.bin': state.changed ? 'changing2' : 'changing', '/slow.bin': 'big', '/cd.bin': 'small', '/limit.bin': 'big', '/unknown.bin': 'small', '/dl.zip': 'big', '/video.mp4': 'big', '/lie.bin': 'big', '/capped.bin': 'capped', '/deny.bin': 'big', '/stall.bin': 'big', '/token.bin': 'changing', '/token2.bin': 'small', '/flaky.bin': 'small' }[p];
     if (!key) { res.writeHead(404); return res.end(); }
+    if (p === '/token.bin' || p === '/token2.bin') { if (url.searchParams.get('t') !== state.token) { res.writeHead(403); return res.end(); } }
+    if (p === '/flaky.bin' && state.failN > 0) { state.failN--; res.writeHead(503); return res.end(); }
+    if (p === '/deny.bin' && m0 && state.active >= (state.denyAbove || 2) && !/bytes=0-/.test(req.headers.range)) { res.writeHead(403); return res.end(); }
     const body = files[key];
     const etag = `"${key}"`;
     const norange = p === '/norange.bin' || p === '/unknown.bin';
@@ -60,6 +65,7 @@ function createServer() {
     const tick = () => {
       if (res.destroyed) return;
       if (dropAt >= 0 && pos >= dropAt) { state.dropOnce.add(req.headers.range || 'all'); return res.destroy(); }
+      if (p === '/stall.bin' && !state.stalled && pos >= start + 300 * 1024) { state.stalled = true; return; } // goes silent, never closes
       if (pos > end) return res.end();
       const next = Math.min(end + 1, pos + chunk);
       const ok = res.write(body.subarray(pos, next));

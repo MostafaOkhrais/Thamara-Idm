@@ -71,13 +71,13 @@ function connectTunnel(u, proxy, timeout) {
 }
 
 /** Perform one request (no redirect handling). Resolves with { req, res } once headers arrive. */
-async function openOnce(u, { method = 'GET', headers = {}, proxy, timeout = 30000, signal, rejectUnauthorized = true }) {
+async function openOnce(u, { method = 'GET', headers = {}, proxy, timeout = 30000, signal, rejectUnauthorized = true, agents }) {
   if (signal && signal.aborted) throw abortError();
   const isHttps = u.protocol === 'https:';
   const lib = isHttps ? https : http;
   const hdrs = { ...headers };
-  const opts = { method, headers: hdrs, timeout, agent: false };
   const usingProxy = proxy && proxy.host && proxy.port;
+  const opts = { method, headers: hdrs, timeout, agent: (!usingProxy && agents && agents[isHttps ? 'https' : 'http']) || false };
 
   if (usingProxy && !isHttps) {
     opts.host = proxy.host;

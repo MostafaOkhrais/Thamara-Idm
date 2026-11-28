@@ -84,6 +84,7 @@ html[dir="rtl"] .cell.num, html[dir="rtl"] .cell.mono { text-align: right; }
 .status { display: flex; flex-direction: column; gap: 5px; }
 .status .lbl { display: flex; justify-content: space-between; gap: 8px; font-size: var(--fs-caption); font-weight: 500; }
 .status .lbl .p { font-family: var(--font-mono); color: var(--text-2); }
+.st-retrying .lbl span:first-child { color: var(--warning); } .st-retrying .bar > i { background: var(--warning); }
 .st-error .lbl span:first-child { color: var(--error); } .st-completed .lbl span:first-child { color: var(--success); } .st-downloading .lbl span:first-child { color: var(--accent-text); }
 .bar { height: 5px; background: var(--bar-bg); border-radius: 5px; overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--bar-fill); border-radius: 5px; transition: width .25s linear; }

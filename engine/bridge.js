@@ -86,6 +86,11 @@ class Bridge extends EventEmitter {
         type: p === '/media' ? (b.type || undefined) : undefined,
         silent: !!b.silent, kind: p === '/media' ? 'media' : 'download', pageTitle: b.pageTitle,
       };
+      // "Refresh address" mode: a captured download matching a paused item whose link expired updates that item.
+      const stale = this.manager.list().find((d) => d.expired && b.fileName && d.fileName === b.fileName);
+      if (stale) {
+        try { await this.manager.refreshUrl(stale.id, b.url, payload.headers); return ok({ ok: true, refreshed: stale.id }); } catch (e) { /* different file: fall through */ }
+      }
       if (payload.silent) {
         const id = await this.manager.add({ url: payload.url, fileName: payload.fileName, headers: payload.headers, type: payload.type });
         return ok({ ok: true, id });

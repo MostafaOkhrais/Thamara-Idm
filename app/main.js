@@ -81,6 +81,7 @@ const api = {
   queueState: () => manager.queueRunning,
   remove: (id, deleteFile) => manager.remove(id, { deleteFile: !!deleteFile }),
   redownload: (id) => manager.redownload(id),
+  refreshUrl: (id, url, headers) => manager.refreshUrl(id, url, headers),
   setSpeedLimit: (id, kbps) => manager.setSpeedLimit(id, kbps),
   setConnections: (id, n) => manager.setConnections(id, n),
   verify: (id, algo) => manager.verify(id, algo),

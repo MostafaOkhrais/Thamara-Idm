@@ -190,7 +190,7 @@ test('kill and restart (new Manager on same data dir) resumes from persisted seg
   // restore the crash-time snapshot
   fs.writeFileSync(path.join(dataDir, 'downloads.json'), JSON.stringify(persisted));
   srv.state.throttle['/slow.bin'] = 0;
-  const m2 = new Manager({ dataDir, settings: { downloadRoot: root, autoCategorize: false } });
+  const m2 = new Manager({ dataDir, settings: { downloadRoot: root, autoCategorize: false, resumeOnStart: false } });
   await m2.init();
   const restored = m2.get(id);
   assert.equal(restored.status, 'paused');
@@ -289,4 +289,105 @@ test('batch pattern expansion + scheduler tick starts queue', async () => {
   m._tickScheduler(new Date(2026, 0, 5, 3, 30));
   assert.ok(started && m.queueRunning);
   await m.shutdown(); await srv.close();
+});
+
+test('SPEED: with a per-connection cap, 8 connections are >=3x faster than 1', async () => {
+  const { srv, m } = await setup();
+  srv.state.throttle['/capped.bin'] = 62; // ~1 MB/s per socket
+  const run = async (conns) => {
+    const t0 = Date.now();
+    const id = await m.add({ url: srv.base + '/capped.bin', connections: conns, fileName: `c${conns}.bin` });
+    const s = await waitFor(m, id); assert.equal(s.status, 'completed');
+    return (Date.now() - t0) / 1000;
+  };
+  const one = await run(1); const eight = await run(8);
+  console.log(`# capped-link: 1 conn ${one.toFixed(2)}s, 8 conn ${eight.toFixed(2)}s, speedup x${(one / eight).toFixed(1)}`);
+  assert.ok(one / eight >= 3, `speedup was only x${(one / eight).toFixed(1)}`);
+  await m.shutdown(); await srv.close();
+});
+
+test('server denies extra sockets with 403: download still completes, sockets all closed after', async () => {
+  const { srv, m, root } = await setup();
+  srv.state.throttle['/deny.bin'] = 3; srv.state.denyAbove = 2;
+  const id = await m.add({ url: srv.base + '/deny.bin', connections: 8 });
+  const s = await waitFor(m, id);
+  assert.equal(s.status, 'completed', s.error);
+  assert.equal(sha(readOut(root, s)), sha(srv.files.big));
+  assert.ok(srv.state.hits.some((h) => h.path === '/deny.bin'));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(srv.state.active, 0);
+  await m.shutdown(); await srv.close();
+});
+
+test('stalled connection is detected by the watchdog and only that range reconnects', async () => {
+  const { srv, m, root } = await setup({ stallSeconds: 1 });
+  const id = await m.add({ url: srv.base + '/stall.bin', connections: 4 });
+  const s = await waitFor(m, id);
+  assert.equal(s.status, 'completed', s.error);
+  assert.equal(sha(readOut(root, s)), sha(srv.files.big));
+  assert.ok(srv.state.stalled);
+  await m.shutdown(); await srv.close();
+});
+
+test('expired link (403 on resume) -> refresh address keeps progress; wrong file is rejected', async () => {
+  const { srv, m, root } = await setup({ autoRetryMax: 0 });
+  srv.state.token = 'a'; srv.state.throttle['/token.bin'] = 150;
+  const id = await m.add({ url: srv.base + '/token.bin?t=a', connections: 4 });
+  await new Promise((r) => setTimeout(r, 500));
+  await m.pause(id);
+  const before = m.get(id).downloaded; assert.ok(before > 0 && before < srv.files.changing.length);
+  srv.state.token = 'b'; srv.state.throttle['/token.bin'] = 0;
+  m.start(id);
+  const failed = await waitFor(m, id, ['error', 'completed']);
+  assert.equal(failed.status, 'error'); assert.equal(failed.expired, true);
+  assert.ok(m.get(id).downloaded >= before, 'progress kept');
+  await assert.rejects(m.refreshUrl(id, srv.base + '/token2.bin?t=b'), /different file/);
+  await m.refreshUrl(id, srv.base + '/token.bin?t=b');
+  const s = await waitFor(m, id, ['completed', 'error']);
+  assert.equal(s.status, 'completed', s.error);
+  assert.equal(sha(readOut(root, s)), sha(srv.files.changing));
+  await m.shutdown(); await srv.close();
+});
+
+test('transient server errors trigger automatic retry (retrying state) and then succeed', async () => {
+  const { srv, m, root } = await setup({ retries: 0, autoRetryDelayMs: 100, autoRetryMax: 6 });
+  srv.state.failN = 3;
+  const id = await m.add({ url: srv.base + '/flaky.bin', connections: 1 });
+  const seen = new Set(); m.on('update', (x) => seen.add(x.status));
+  const s = await waitFor(m, id);
+  assert.equal(s.status, 'completed', s.error);
+  assert.ok(seen.has('retrying'), 'went through retrying: ' + [...seen]);
+  assert.equal(sha(readOut(root, s)), sha(srv.files.small));
+  await m.shutdown(); await srv.close();
+});
+
+test('not enough disk space: clear error, no corrupt file, resumable after freeing space', async () => {
+  const { srv, m } = await setup({ autoRetryMax: 0 });
+  const fsp = require('fs').promises; const orig = fsp.statfs;
+  fsp.statfs = async () => ({ bavail: 1, bsize: 1024 });
+  try {
+    const id = await m.add({ url: srv.base + '/big.bin' });
+    const s = await waitFor(m, id);
+    assert.equal(s.status, 'error'); assert.match(s.error, /disk/i);
+    fsp.statfs = orig;
+    m.start(id);
+    assert.equal((await waitFor(m, id, ['completed'])).status, 'completed');
+  } finally { fsp.statfs = orig; }
+  await m.shutdown(); await srv.close();
+});
+
+test('resumeOnStart: downloads running at shutdown continue on next launch', async () => {
+  const { srv, m, dataDir, root } = await setup();
+  srv.state.throttle['/slow.bin'] = 40;
+  const id = await m.add({ url: srv.base + '/slow.bin', connections: 4 });
+  await new Promise((r) => setTimeout(r, 400));
+  await m.saveNow(); await m.pause(id);
+  const snap = JSON.parse(fs.readFileSync(path.join(dataDir, 'downloads.json'), 'utf8'));
+  snap.downloads[0].status = 'downloading'; fs.writeFileSync(path.join(dataDir, 'downloads.json'), JSON.stringify(snap));
+  srv.state.throttle['/slow.bin'] = 0;
+  const m2 = new Manager({ dataDir, settings: { downloadRoot: root, autoCategorize: false } }); await m2.init();
+  open.push({ m: m2, srv: { close: async () => {} } });
+  const s = await waitFor(m2, id);
+  assert.equal(sha(readOut(root, s)), sha(srv.files.big));
+  await srv.close();
 });
