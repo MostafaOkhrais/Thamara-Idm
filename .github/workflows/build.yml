@@ -1,0 +1,46 @@
+name: Build & Test
+on:
+  push: { branches: ['**'] }
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm test
+  package:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, args: '--win nsis portable', name: windows }
+          - { os: macos-latest,   args: '--mac dmg',            name: macos }
+          - { os: ubuntu-latest,  args: '--linux AppImage deb', name: linux }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx electron-builder ${{ matrix.args }} --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thamara-dm-${{ matrix.name }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error
+  extension:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cd extension && zip -r ../thamara-dm-extension.zip . -x '*.DS_Store'
+      - uses: actions/upload-artifact@v4
+        with: { name: thamara-dm-browser-extension, path: thamara-dm-extension.zip }

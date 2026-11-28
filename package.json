@@ -9,12 +9,74 @@
     "start": "electron . --no-sandbox",
     "test": "node --test test/*.test.js",
     "icons": "node scripts/build-icons.js",
-    "dist": "electron-builder"
+    "dist": "electron-builder",
+    "test:ext": "xvfb-run -a node scripts/ext-e2e.js",
+    "shots": "xvfb-run -a node scripts/ui-shots.js",
+    "dist:linux": "electron-builder --linux AppImage deb",
+    "dist:win": "electron-builder --win nsis portable",
+    "dist:mac": "electron-builder --mac dmg"
   },
   "devDependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@fontsource/ibm-plex-sans-arabic": "^5.3.0",
     "@fontsource/plus-jakarta-sans": "^5.3.0",
-    "electron": "^45.5.0"
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "author": "Thamara <info@thamara.ps>",
+  "homepage": "https://thamara.tech",
+  "build": {
+    "appId": "tech.thamara.downloadmanager",
+    "productName": "Thamara Download Manager",
+    "copyright": "© Thamara",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "app/**",
+      "engine/**",
+      "ui/**",
+      "assets/**",
+      "package.json",
+      "!**/*.map"
+    ],
+    "extraResources": [
+      {
+        "from": "extension",
+        "to": "extension"
+      }
+    ],
+    "icon": "assets/icon.png",
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "assets/icon.ico",
+      "createDesktopShortcut": true
+    },
+    "mac": {
+      "icon": "assets/icon.icns",
+      "category": "public.app-category.utilities",
+      "target": [
+        "dmg"
+      ]
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "category": "Network",
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "maintainer": "Thamara <info@thamara.ps>",
+      "synopsis": "Thamara Download Manager"
+    }
   }
 }
