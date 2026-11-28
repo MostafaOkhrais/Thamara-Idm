@@ -22,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-latest, args: '--win nsis portable', name: windows }
+          - { os: windows-latest, args: '--win nsis', name: windows }
           - { os: macos-latest,   args: '--mac dmg',            name: macos }
           - { os: ubuntu-latest,  args: '--linux AppImage deb', name: linux }
     runs-on: ${{ matrix.os }}

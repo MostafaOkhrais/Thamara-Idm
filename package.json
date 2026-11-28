@@ -13,10 +13,11 @@
     "test:ext": "xvfb-run -a node scripts/ext-e2e.js",
     "shots": "xvfb-run -a node scripts/ui-shots.js",
     "dist:linux": "electron-builder --linux AppImage deb",
-    "dist:win": "electron-builder --win nsis portable",
+    "dist:win": "electron-builder --win nsis",
     "dist:mac": "electron-builder --mac dmg",
     "ext:build": "node scripts/build-extension.js",
-    "test:ext:firefox": "node scripts/ext-e2e-firefox.js"
+    "test:ext:firefox": "node scripts/ext-e2e-firefox.js",
+    "dist:win:portable": "electron-builder --win portable"
   },
   "devDependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",
@@ -56,8 +57,7 @@
     "win": {
       "icon": "assets/icon.ico",
       "target": [
-        "nsis",
-        "portable"
+        "nsis"
       ]
     },
     "nsis": {
@@ -85,6 +85,11 @@
     },
     "asarUnpack": [
       "node_modules/@ffmpeg-installer/**"
+    ],
+    "compression": "maximum",
+    "electronLanguages": [
+      "ar",
+      "en-US"
     ]
   },
   "dependencies": {
