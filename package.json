@@ -1,0 +1,20 @@
+{
+  "name": "thamara-download-manager",
+  "version": "1.0.0",
+  "description": "Thamara Download Manager — مدير تنزيلات ثمرة",
+  "main": "app/main.js",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron . --no-sandbox",
+    "test": "node --test test/",
+    "icons": "node scripts/build-icons.js",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans-arabic": "^5.3.0",
+    "@fontsource/plus-jakarta-sans": "^5.3.0",
+    "electron": "^45.5.0"
+  }
+}
