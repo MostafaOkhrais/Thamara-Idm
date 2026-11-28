@@ -92,6 +92,7 @@
 
   // ---------- File info ----------
   async function fileInfoDialog({ url, auth, headers, fileName, type, size }) {
+    const variants = /\.(m3u8|mpd)(\?|$)/i.test(url) ? await api()('variants', url, headers) : [];
     const info = await api()('probe', url, { auth, referer: headers && headers.referer, cookie: headers && headers.cookie, userAgent: headers && headers.userAgent });
     const settings = await api()('settings');
     const cats = settings.categories;
@@ -107,6 +108,7 @@
       <div class="row2"><div class="field"><label>${esc(t('d_desc'))}</label><input type="text" id="desc"></div>
         <div class="field"><label>${esc(t('d_conns'))}</label><select id="conns">${[1, 2, 4, 8, 16, 24, 32].map((n) => `<option ${n === settings.connections ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
       <div class="field"><label>${esc(t('d_checksum'))}</label><input type="text" id="sum" class="in mono" spellcheck="false"></div>
+      ${variants.length > 1 ? `<div class="field"><label>${esc(t('d_quality'))}</label><select id="qual"><option value="auto">${esc(t('d_auto'))}</option>${variants.map((v) => `<option value="${v.h || v.bw}">${esc((v.h ? v.h + 'p · ' : '') + Math.round(v.bw / 1000) + ' kbps')}</option>`).join('')}</select></div>` : ''}
       <div class="row2"><div class="field"><label>${esc(t('q_sel'))}</label><select id="qsel">${(settings.queues || []).map((q) => `<option value="${q.id}">${esc(q.name[I18N.lang] || q.name.en)}</option>`).join('')}</select></div></div>
       <div class="field"><label>${esc(t('mir'))}</label><textarea id="mir" class="ltr" spellcheck="false" style="min-height:56px"></textarea></div></div>`);
     $('#cat', body).addEventListener('change', async (e) => {
@@ -117,7 +119,7 @@
     const collect = (start) => ({
       url, auth, headers, type, start, queue: !start,
       fileName: $('#fname', body).value.trim() || undefined, dir: $('#dir', body).value.trim() || undefined, category: $('#cat', body).value,
-      description: $('#desc', body).value, connections: Number($('#conns', body).value), queueId: $('#qsel', body).value,
+      description: $('#desc', body).value, connections: Number($('#conns', body).value), queueId: $('#qsel', body).value, quality: $('#qual', body) ? $('#qual', body).value : 'auto',
       mirrors: $('#mir', body).value.split(/\s+/).filter((u) => /^https?:\/\//i.test(u)),
       checksum: $('#sum', body).value.trim() ? { algo: 'sha256', value: $('#sum', body).value.trim() } : null,
     });

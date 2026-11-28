@@ -123,7 +123,7 @@ class Bridge extends EventEmitter {
       const payload = {
         url: b.url, fileName: b.fileName || undefined, size: b.size,
         headers: { referer: b.referer, cookie: b.cookie, userAgent: b.userAgent },
-        type: p === '/media' ? (b.type || undefined) : undefined,
+        type: p === '/media' && ['hls', 'dash'].includes(b.type) ? b.type : undefined,
         silent: !!b.silent, kind: p === '/media' ? 'media' : 'download', pageTitle: b.pageTitle,
       };
       // "Refresh address" mode: a captured download matching a paused item whose link expired updates that item.

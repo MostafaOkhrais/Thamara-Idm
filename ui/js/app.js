@@ -297,7 +297,7 @@
   window.thamara.on('completed', (d) => toast({ kind: 'ok', title: t('t_done'), sub: d.fileName, actions: [{ label: t('m_open'), onClick: () => api('openFile', d.id) }, { label: t('m_folder'), onClick: () => api('showInFolder', d.id) }], timeout: 9000 }));
   window.thamara.on('failed', (d) => toast({ kind: 'bad', title: t('t_failed'), sub: `${d.fileName} — ${d.error || ''}`, timeout: 9000 }));
   window.thamara.on('add-request', (p) => {
-    if (p.kind === 'media' && /\.m3u8(\?|$)/i.test(p.url)) p.type = 'hls';
+    if (p.kind === 'media' && !p.type && /\.m3u8(\?|$)/i.test(p.url)) p.type = 'hls';
     Dialogs.fileInfoDialog({ url: p.url, fileName: p.fileName, type: p.type, headers: p.headers }).catch((e) => toast({ kind: 'bad', title: t('d_checkFail'), sub: p.url }));
   });
   window.thamara.on('pair-request', (p) => Dialogs.pairDialog(p));

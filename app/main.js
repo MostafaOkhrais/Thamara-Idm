@@ -107,6 +107,14 @@ const api = {
   setConnections: (id, n) => manager.setConnections(id, n),
   verify: (id, algo) => manager.verify(id, algo),
   grab: (url, opts) => manager.grab(url, opts),
+  variants: async (url, headers) => {
+    const o = { proxy: manager.settings.proxy.enabled ? manager.settings.proxy : null, headers: require('../engine/probe').reqHeaders({ referer: headers && headers.referer, cookie: headers && headers.cookie, userAgent: headers && headers.userAgent }) };
+    try {
+      if (/\.m3u8(\?|$)/i.test(url)) return (await require('../engine/hls').listVariants(url, o)).map((v) => ({ h: v.h, bw: v.bw, res: v.res }));
+      if (/\.mpd(\?|$)/i.test(url)) return (await require('../engine/dash').listRepresentations(url, o)).map((v) => ({ h: v.h, bw: v.bw, res: v.h ? `x${v.h}` : '' }));
+    } catch (_) { /* no list */ }
+    return [];
+  },
   schedules: () => manager.schedules,
   setSchedules: (l) => manager.setSchedules(l),
   bridgeInfo: () => ({ port: bridge.port, token: bridge.token }),

@@ -40,6 +40,7 @@
       "ui/**",
       "assets/**",
       "package.json",
+      "node_modules/**",
       "!**/*.map"
     ],
     "extraResources": [
@@ -78,6 +79,14 @@
       ],
       "maintainer": "Thamara <info@thamara.ps>",
       "synopsis": "Thamara Download Manager"
-    }
+    },
+    "asarUnpack": [
+      "node_modules/@ffmpeg-installer/**"
+    ]
+  },
+  "dependencies": {
+    "@ffmpeg-installer/ffmpeg": "^1.1.0",
+    "fast-xml-parser": "^5.12.1",
+    "ssh2": "^1.17.0"
   }
 }

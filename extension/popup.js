@@ -19,11 +19,11 @@
     for (const m of list.slice().reverse()) {
       const el = document.createElement('div'); el.className = 'item';
       const u = document.createElement('span'); u.className = 'u'; u.textContent = m.url; u.title = m.url;
-      const meta = document.createElement('span'); meta.className = 'm'; meta.textContent = m.type === 'hls' ? 'HLS' : fmtBytes(m.size);
+      const meta = document.createElement('span'); meta.className = 'm'; meta.textContent = m.type === 'hls' ? 'HLS' : m.type === 'dash' ? 'DASH' : fmtBytes(m.size);
       const b = document.createElement('button'); b.className = 'b cta'; b.textContent = tr(L, 'download');
-      const send = (url, btn) => api.runtime.sendMessage({ type: 'sendMedia', url, referer: tab.url, title: tab.title }, () => { btn.textContent = '✓'; });
+      const send = (url, btn) => api.runtime.sendMessage({ type: 'sendMedia', url, mtype: m.type === 'hls' || m.type === 'dash' ? m.type : undefined, referer: tab.url, title: tab.title }, () => { btn.textContent = '✓'; });
       b.onclick = async () => {
-        if (m.type !== 'hls') return send(m.url, b);
+        if (m.type !== 'hls') return send(m.url, b); // DASH is sent as is: the app lets you pick the quality
         // HLS master playlist: let the user pick a quality instead of always taking the highest.
         try {
           const txt = await (await fetch(m.url)).text();

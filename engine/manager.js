@@ -199,9 +199,11 @@ class Manager extends EventEmitter {
   async add(o) {
     const url = String(o.url || '').trim();
     if (!/^(https?|ftp):\/\//i.test(url)) throw new Error('Unsupported or invalid URL');
-    const isHls = o.type === 'hls' || /\.m3u8(\?|$)/i.test(url);
+    const isDash = o.type === 'dash' || /\.mpd(\?|$)/i.test(url);
+    const isHls = !isDash && (o.type === 'hls' || /\.m3u8(\?|$)/i.test(url));
     let fileName = o.fileName ? sanitizeName(o.fileName) : fileNameFrom({ url });
     if (isHls && !o.fileName) fileName = fileName.replace(/\.m3u8?$/i, '') + '.ts';
+    if (isDash && !o.fileName) fileName = fileName.replace(/\.mpd$/i, '') + '.mp4';
     const category = o.category || categorize(fileName, this.settings.categories);
     const rec = {
       id: newId(), url, finalUrl: null, fileName, fileNameLocked: !!o.fileName,
@@ -210,7 +212,7 @@ class Manager extends EventEmitter {
       segments: [], headers: o.headers || {}, auth: o.auth || this.loginFor(url),
       connections: Math.max(1, Math.min(MAX_CONNECTIONS, o.connections || this.settings.connections)),
       speedLimit: o.speedLimit || 0, createdAt: Date.now(), description: o.description || '',
-      queued: false, queueId: o.queueId || 'main', mirrors: (o.mirrors || []).filter((u) => /^https?:\/\//i.test(u)), mirrorTries: 0, type: isHls ? 'hls' : 'http', checksum: o.checksum || null, overwrite: !!o.overwrite,
+      queued: false, quality: o.quality || 'auto', queueId: o.queueId || 'main', mirrors: (o.mirrors || []).filter((u) => /^https?:\/\//i.test(u)), mirrorTries: 0, type: isDash ? 'dash' : isHls ? 'hls' : 'http', checksum: o.checksum || null, overwrite: !!o.overwrite,
       downloadedBytes: 0,
     };
     if (o.start === false) {

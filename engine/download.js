@@ -220,8 +220,8 @@ class Download extends EventEmitter {
   async _main() {
     const r = this.rec;
     try {
-      if (r.type === 'hls') {
-        await require('./hls').run(this);
+      if (r.type === 'hls' || r.type === 'dash') {
+        await require(r.type === 'dash' ? './dash' : './hls').run(this);
       } else {
         await this._prepare();
         if (this.stopped) throw Object.assign(new Error('paused'), { paused: true });

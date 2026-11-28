@@ -1,11 +1,13 @@
 'use strict';
 /**
- * Basic HLS (m3u8) downloader: picks the best variant of a master playlist, downloads media
- * segments in parallel, supports AES-128 and fMP4 init segments, and appends them in order to one file.
+ * HLS (m3u8): master playlist variant choice, AES-128, fMP4 init, byte ranges, and separate audio renditions
+ * (merged with ffmpeg stream-copy). Encrypted with anything other than AES-128 (e.g. SAMPLE-AES/FairPlay) is refused.
  */
 const fsp = require('fs').promises;
-const crypto = require('crypto');
+const path = require('path');
 const net = require('./net');
+const { downloadTrack, makeProgress } = require('./media');
+const { ffmpegPath, mux } = require('./ffmpeg');
 
 function parseAttrs(line) {
   const out = {};
@@ -15,138 +17,136 @@ function parseAttrs(line) {
   return out;
 }
 
-async function loadPlaylist(url, opts) {
+function drmError(msg) { return Object.assign(new Error(msg), { fatal: true, drm: true }); }
+
+async function fetchLines(url, opts) {
   const { text } = await net.getText(url, opts);
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (lines[0] !== '#EXTM3U') throw new Error('Not an HLS playlist');
+  if (lines[0] !== '#EXTM3U') throw Object.assign(new Error('Not an HLS playlist'), { fatal: true });
+  return lines;
+}
+
+function parseMedia(lines, url) {
   const base = new URL(url);
-  if (lines.some((l) => l.startsWith('#EXT-X-STREAM-INF'))) {
-    let best = null;
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i].startsWith('#EXT-X-STREAM-INF')) {
-        const a = parseAttrs(lines[i].slice(lines[i].indexOf(':') + 1));
-        const uri = lines[i + 1];
-        const bw = parseInt(a.BANDWIDTH || '0', 10);
-        if (uri && !uri.startsWith('#') && (!best || bw > best.bw)) best = { bw, uri: new URL(uri, base).href };
-      }
-    }
-    if (!best) throw new Error('No variants in master playlist');
-    return loadPlaylist(best.uri, opts);
-  }
   const segs = [];
-  let key = null, map = null, seq = 0, dur = 0, encrypted = false;
+  let key = null, map = null, seq = 0, byteNext = 0, range = null;
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
     if (l.startsWith('#EXT-X-MEDIA-SEQUENCE:')) seq = parseInt(l.split(':')[1], 10) || 0;
     else if (l.startsWith('#EXT-X-KEY:')) {
       const a = parseAttrs(l.slice(11));
       if (a.METHOD === 'NONE') key = null;
-      else if (a.METHOD === 'AES-128') { key = { uri: new URL(a.URI, base).href, iv: a.IV || null }; encrypted = true; }
-      else throw new Error(`Unsupported HLS encryption: ${a.METHOD}`);
+      else if (a.METHOD === 'AES-128' && (!a.KEYFORMAT || a.KEYFORMAT === 'identity')) key = { uri: new URL(a.URI, base).href, iv: a.IV || null };
+      else throw drmError(`Protected stream (${a.METHOD}${a.KEYFORMAT ? ' / ' + a.KEYFORMAT : ''}): DRM-protected media cannot be downloaded`);
     } else if (l.startsWith('#EXT-X-MAP:')) {
       const a = parseAttrs(l.slice(11));
-      map = new URL(a.URI, base).href;
-    } else if (l.startsWith('#EXTINF:')) {
-      dur = parseFloat(l.slice(8)) || 0;
+      map = { url: new URL(a.URI, base).href, range: a.BYTERANGE ? brange(a.BYTERANGE, 0).range : null };
+    } else if (l.startsWith('#EXT-X-BYTERANGE:')) {
+      const r = brange(l.slice(17), byteNext); range = r.range; byteNext = r.next;
     } else if (!l.startsWith('#')) {
-      segs.push({ url: new URL(l, base).href, seq: seq + segs.length, key, dur });
+      segs.push({ url: new URL(l, base).href, seq: seq + segs.length, key, range });
+      range = null;
     }
   }
-  return { segs, map, encrypted, isFmp4: !!map };
+  return { segs, map, isFmp4: !!map };
+}
+function brange(v, prevEnd) {
+  const [len, off] = v.split('@').map(Number);
+  const start = off != null && !Number.isNaN(off) ? off : prevEnd;
+  return { range: `${start}-${start + len - 1}`, next: start + len };
+}
+
+/** Returns { variants:[{url,bw,res,audio}], audios:{group:[{uri,name,lang,def}]} } for a master, or null for a media playlist. */
+function parseMaster(lines, url) {
+  if (!lines.some((l) => l.startsWith('#EXT-X-STREAM-INF'))) return null;
+  const base = new URL(url);
+  const variants = []; const audios = {};
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.startsWith('#EXT-X-STREAM-INF')) {
+      const a = parseAttrs(l.slice(l.indexOf(':') + 1));
+      const uri = lines[i + 1];
+      if (uri && !uri.startsWith('#')) variants.push({ url: new URL(uri, base).href, bw: parseInt(a.BANDWIDTH || '0', 10), res: a.RESOLUTION || '', audio: a.AUDIO || null, h: parseInt((a.RESOLUTION || '0x0').split('x')[1], 10) || 0 });
+    } else if (l.startsWith('#EXT-X-MEDIA:')) {
+      const a = parseAttrs(l.slice(13));
+      if (a.TYPE === 'AUDIO') (audios[a['GROUP-ID']] = audios[a['GROUP-ID']] || []).push({ uri: a.URI ? new URL(a.URI, base).href : null, name: a.NAME, lang: a.LANGUAGE, def: a.DEFAULT === 'YES' });
+    }
+  }
+  return { variants, audios };
+}
+
+/** Variant listing for UIs (quality picker). */
+async function listVariants(url, opts) {
+  const m = parseMaster(await fetchLines(url, opts), url);
+  return m ? m.variants.sort((a, b) => b.bw - a.bw) : [];
+}
+
+function pickVariant(variants, quality) {
+  const sorted = [...variants].sort((a, b) => b.bw - a.bw);
+  if (quality && quality !== 'auto') {
+    const q = Number(quality);
+    const exact = sorted.find((v) => v.h === q || v.bw === q);
+    if (exact) return exact;
+    const under = sorted.find((v) => v.h && v.h <= q);
+    if (under) return under;
+  }
+  return sorted[0];
 }
 
 async function run(dl) {
   const r = dl.rec;
   const opts = { ...dl._netOpts(), headers: dl._headers() };
   await fsp.mkdir(r.dir, { recursive: true });
-  const pl = await loadPlaylist(r.url, opts);
-  if (!pl.segs.length) throw new Error('Empty playlist');
-  if (!r.fileNameLocked || !/\.(ts|mp4|m4s)$/i.test(r.fileName)) {
-    r.fileName = r.fileName.replace(/\.m3u8?$/i, '').replace(/\.[^.]+$/, (m) => (m.length < 6 ? '' : m)) + (pl.isFmp4 ? '.mp4' : '.ts');
+  let url = r.url;
+  let lines = await fetchLines(url, opts);
+  let audioUrl = null;
+  const master = parseMaster(lines, url);
+  if (master) {
+    const v = pickVariant(master.variants, r.quality);
+    if (!v) throw Object.assign(new Error('No variants in master playlist'), { fatal: true });
+    url = v.url;
+    const group = v.audio && master.audios[v.audio];
+    const aud = group && (group.find((x) => x.def && x.uri) || group.find((x) => x.uri));
+    if (aud) audioUrl = aud.uri; // audio rendition lives in its own playlist: needs merging
+    lines = await fetchLines(url, opts);
   }
+  const video = parseMedia(lines, url);
+  if (!video.segs.length) throw Object.assign(new Error('Empty playlist'), { fatal: true });
+  let audio = null;
+  if (audioUrl) { audio = parseMedia(await fetchLines(audioUrl, opts), audioUrl); if (!audio.segs.length) audio = null; }
+  const ff = ffmpegPath();
+  const wantMp4 = !!audio || video.isFmp4 || (ff && dl.ctx.getSettings().hlsToMp4 !== false);
+  if (audio && !ff) throw Object.assign(new Error('This stream has separate audio and video; ffmpeg is required to merge them'), { fatal: true });
+
+  const stem = r.fileName.replace(/\.(m3u8?|ts|mp4|m4s)$/i, '');
+  const ext = wantMp4 ? '.mp4' : '.ts';
+  if (!r.fileNameLocked || !/\.(ts|mp4)$/i.test(r.fileName)) r.fileName = stem + ext;
   const { uniquePath } = require('./download');
   r.fileName = uniquePath(r.dir, r.fileName, dl.ctx.takenPaths);
   r.acceptRanges = false;
-  r.size = -1;
-  r.segments = [{ start: 0, end: -1, pos: 0 }];
-  dl.fh = await fsp.open(dl.partPath, 'w');
+  const prog = makeProgress(dl, video.segs.length + (audio ? audio.segs.length : 0));
   dl._setStatus('downloading');
 
-  const keyCache = new Map();
-  const getKey = async (k) => {
-    if (!keyCache.has(k.uri)) keyCache.set(k.uri, net.getBuffer(k.uri, opts));
-    return keyCache.get(k.uri);
-  };
-  const fetchSeg = async (s) => {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        let buf = await net.getBuffer(s.url, opts);
-        if (s.key) {
-          const key = await getKey(s.key);
-          const iv = s.key.iv ? Buffer.from(s.key.iv.replace(/^0x/i, '').padStart(32, '0'), 'hex')
-            : Buffer.concat([Buffer.alloc(12), Buffer.from([(s.seq >>> 24) & 255, (s.seq >>> 16) & 255, (s.seq >>> 8) & 255, s.seq & 255])]);
-          const d = crypto.createDecipheriv('aes-128-cbc', key, iv);
-          buf = Buffer.concat([d.update(buf), d.final()]);
-        }
-        return buf;
-      } catch (e) {
-        if (dl.stopped || e.aborted) throw e;
-        if (attempt >= 4) throw e;
-        await net.sleep(500 * 2 ** attempt, dl.abort.signal);
-      }
-    }
-  };
-
-  let offset = 0;
-  if (pl.map) {
-    const b = await net.getBuffer(pl.map, opts);
-    await dl.fh.write(b, 0, b.length, 0);
-    offset = b.length;
+  const tmpV = dl.partPath + '.v', tmpA = dl.partPath + '.a';
+  try {
+    await downloadTrack(dl, { segs: video.segs, init: video.map, outPath: audio || wantMp4 ? tmpV : dl.partPath, prog });
+    if (audio) await downloadTrack(dl, { segs: audio.segs, init: audio.map, outPath: tmpA, prog });
+    if (audio) await mux([tmpV, tmpA], dl.partPath, { format: 'mp4', signal: dl.abort.signal });
+    else if (wantMp4) await mux([tmpV], dl.partPath, { format: 'mp4', extra: video.isFmp4 ? [] : ['-bsf:a', 'aac_adtstoasc'], signal: dl.abort.signal }).catch(async (e) => {
+      // remux is only cosmetic for plain HLS: keep the raw .ts if ffmpeg objects
+      if (video.isFmp4) throw e;
+      try { await fsp.rm(dl.partPath, { force: true }); } catch (_) { /* ignore */ }
+      dl.ctx.takenPaths.delete(dl.savePath);
+      r.fileName = uniquePath(r.dir, r.fileName.replace(/\.mp4$/i, '.ts'), dl.ctx.takenPaths);
+      await fsp.rename(tmpV, dl.partPath);
+    });
+  } finally {
+    for (const f of [tmpV, tmpA]) { try { await fsp.rm(f, { force: true }); } catch (_) { /* ignore */ } }
   }
-  const total = pl.segs.length;
-  const conc = Math.max(1, Math.min(r.connections || 8, 16));
-  const results = new Array(total);
-  let next = 0, written = 0, failed = null;
-  const waiters = [];
-  const notify = () => waiters.splice(0).forEach((f) => f());
-
-  const workers = Array.from({ length: conc }, async () => {
-    while (!dl.stopped && !failed) {
-      // keep bounded look-ahead so memory stays small
-      if (next - written > conc * 2) { await new Promise((res) => waiters.push(res)); continue; }
-      const i = next++;
-      if (i >= total) return;
-      try {
-        const buf = await fetchSeg(pl.segs[i]);
-        await dl.ctx.globalLimiter.take(buf.length);
-        await dl.limiter.take(buf.length);
-        results[i] = buf;
-      } catch (e) { failed = e; }
-      notify();
-    }
-  });
-  const writer = (async () => {
-    while (written < total && !failed && !dl.stopped) {
-      if (results[written]) {
-        const b = results[written];
-        results[written] = null;
-        await dl.fh.write(b, 0, b.length, offset);
-        offset += b.length;
-        written++;
-        r.segments[0].pos = offset;
-        // estimated size for progress display
-        r.estSize = Math.round((offset / written) * total);
-        notify();
-      } else {
-        await new Promise((res) => { waiters.push(res); setTimeout(res, 200); });
-      }
-    }
-  })();
-  await Promise.all([...workers, writer]);
-  if (failed) throw failed;
-  if (dl.stopped) throw Object.assign(new Error('paused'), { paused: true });
-  r.size = offset;
-  r.segments = [{ start: 0, end: offset - 1, pos: offset }];
+  const st = await fsp.stat(dl.partPath);
+  r.size = st.size;
+  r.segments = [{ start: 0, end: st.size - 1, pos: st.size }];
+  dl.ctx.takenPaths.add(dl.savePath);
 }
 
-module.exports = { run, loadPlaylist };
+module.exports = { run, listVariants, parseMaster, parseMedia, path };

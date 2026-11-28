@@ -7,9 +7,9 @@ const ours = new Set();            // download ids we re-issued (avoid loops)
 let capCache = { at: 0, exts: [], min: 0, all: false, exclude: [] };
 let bypassUntil = 0;               // Alt+click: let the browser handle the next download itself
 
-const MEDIA_RE = /\.(m3u8|mp4|webm|mkv|mp3|m4a|aac|flac|ogg|mov)(\?|#|$)/i;
+const MEDIA_RE = /\.(m3u8|mpd|mp4|webm|mkv|mp3|m4a|aac|flac|ogg|mov)(\?|#|$)/i;
 const FRAGMENT_RE = /[?&](range|rn|rbuf|bytestart|sq|segment|fragment)=/i; // player chunk requests (e.g. videoplayback?range=...)
-const MEDIA_CT = /^(video\/|audio\/|application\/(vnd\.apple\.mpegurl|x-mpegurl))/i;
+const MEDIA_CT = /^(video\/|audio\/|application\/(vnd\.apple\.mpegurl|x-mpegurl|dash\+xml))/i;
 
 async function captureRules() {
   if (Date.now() - capCache.at < 60000) return capCache;
@@ -21,10 +21,10 @@ function extOf(u) { try { const p = new URL(u).pathname; const i = p.lastIndexOf
 async function cookieHeader(url) {
   try { const cs = await api.cookies.getAll({ url }); return cs.map((c) => `${c.name}=${c.value}`).join('; '); } catch (_) { return ''; }
 }
-async function send(url, { referer, fileName, kind = 'add', pageTitle, size } = {}) {
+async function send(url, { referer, fileName, kind = 'add', pageTitle, size, type } = {}) {
   const cfg = await getConfig();
   return bridge(kind === 'media' ? '/media' : '/add', { method: 'POST', body: {
-    url, referer, fileName, size, pageTitle, cookie: await cookieHeader(url), userAgent: navigator.userAgent,
+    url, referer, fileName, size, pageTitle, type, cookie: await cookieHeader(url), userAgent: navigator.userAgent,
   } });
 }
 function flash(text, color) {
@@ -88,7 +88,7 @@ api.contextMenus.onClicked.addListener(async (info, tab) => {
       });
     } else if (info.menuItemId === 'th-page' && tab) {
       const list = [...(media.get(tab.id) || new Map()).values()];
-      if (list.length) await send(list[list.length - 1].url, { referer: tab.url, kind: 'media', pageTitle: tab.title });
+      if (list.length) await send(list[list.length - 1].url, { referer: tab.url, kind: 'media', pageTitle: tab.title, type: list[list.length - 1].type });
       else flash('0', '#B92B27');
     }
   } catch (_) { flash('!', '#B92B27'); }
@@ -111,11 +111,12 @@ api.webRequest.onHeadersReceived.addListener((d) => {
     const ct = (h['content-type'] || '').split(';')[0].trim();
     const len = parseInt((h['content-range'] || '').split('/')[1] || h['content-length'] || '0', 10) || 0;
     const isHls = /\.m3u8(\?|$)/i.test(d.url) || /mpegurl/i.test(ct);
+    const isDash = /\.mpd(\?|$)/i.test(d.url) || /dash\+xml/i.test(ct);
     const looks = MEDIA_CT.test(ct) || MEDIA_RE.test(d.url);
     if (!looks) return;
-    if (!isHls && len > 0 && len < 300 * 1024) return; // tracking pixels, short UI sounds
+    if (!isHls && !isDash && len > 0 && len < 300 * 1024) return; // tracking pixels, short UI sounds
     if (/\.(ts|m4s)(\?|$)/i.test(d.url) || FRAGMENT_RE.test(d.url)) return; // HLS/DASH fragments & ranged player chunks
-    addMedia(d.tabId, { url: d.url, type: isHls ? 'hls' : ct, size: len, at: Date.now() });
+    addMedia(d.tabId, { url: d.url, type: isHls ? 'hls' : isDash ? 'dash' : ct, size: len, at: Date.now() });
   });
 }, { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other'] }, ['responseHeaders']);
 api.tabs.onRemoved.addListener((id) => media.delete(id));
@@ -132,7 +133,7 @@ api.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
     if (msg.type === 'bypass') { bypassUntil = Date.now() + 6000; return reply({ ok: true }); }
     if (msg.type === 'getMedia') return reply({ media: [...(media.get(msg.tabId) || new Map()).values()] });
-    if (msg.type === 'sendMedia') { await send(msg.url, { referer: msg.referer, kind: 'media', pageTitle: msg.title }); return reply({ ok: true }); }
+    if (msg.type === 'sendMedia') { await send(msg.url, { referer: msg.referer, kind: 'media', pageTitle: msg.title, type: msg.mtype }); return reply({ ok: true }); }
     if (msg.type === 'pair') { return reply({ ok: await autoPair() }); }
     if (msg.type === 'ping') { try { const r = await bridge('/ping'); return reply({ ok: true, version: r.version }); } catch (e) { return reply({ ok: false, error: e.message }); } }
     if (msg.type === 'tabMediaCount') { const id = sender.tab && sender.tab.id; return reply({ count: (media.get(id) || new Map()).size, lang: (await getConfig()).lang, items: [...(media.get(id) || new Map()).values()] }); }
