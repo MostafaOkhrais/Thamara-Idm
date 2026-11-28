@@ -4,14 +4,16 @@ try { importScripts('common.js'); } catch (_) { /* Firefox event page loads it v
 
 const media = new Map();           // tabId -> Map(url -> item)
 const ours = new Set();            // download ids we re-issued (avoid loops)
-let capCache = { at: 0, exts: [], min: 0 };
+let capCache = { at: 0, exts: [], min: 0, all: false, exclude: [] };
+let bypassUntil = 0;               // Alt+click: let the browser handle the next download itself
 
 const MEDIA_RE = /\.(m3u8|mp4|webm|mkv|mp3|m4a|aac|flac|ogg|mov)(\?|#|$)/i;
+const FRAGMENT_RE = /[?&](range|rn|rbuf|bytestart|sq|segment|fragment)=/i; // player chunk requests (e.g. videoplayback?range=...)
 const MEDIA_CT = /^(video\/|audio\/|application\/(vnd\.apple\.mpegurl|x-mpegurl))/i;
 
 async function captureRules() {
   if (Date.now() - capCache.at < 60000) return capCache;
-  try { const s = await bridge('/settings'); capCache = { at: Date.now(), exts: s.captureExtensions || [], min: (s.captureMinSizeKB || 0) * 1024 }; } catch (_) { /* keep old */ }
+  try { const s = await bridge('/settings'); capCache = { at: Date.now(), exts: s.captureExtensions || [], min: (s.captureMinSizeKB || 0) * 1024, all: !!s.captureAll, exclude: s.excludeSites || [] }; } catch (_) { /* keep old */ }
   return capCache;
 }
 function extOf(u) { try { const p = new URL(u).pathname; const i = p.lastIndexOf('.'); return i >= 0 ? p.slice(i + 1).toLowerCase() : ''; } catch (_) { return ''; } }
@@ -37,11 +39,14 @@ api.downloads.onCreated.addListener(async (item) => {
     if (!cfg.enabled || !cfg.token) return;
     const url = item.finalUrl || item.url;
     if (!/^https?:/i.test(url)) return; // blob:, data:, file: are handled by the browser
+    if (Date.now() < bypassUntil) return;
     const rules = await captureRules();
+    try { const host = new URL(url).hostname; const ref = item.referrer ? new URL(item.referrer).hostname : '';
+      if (rules.exclude.some((x) => x && (host === x || host.endsWith('.' + x) || ref === x || ref.endsWith('.' + x)))) return; } catch (_) { /* ignore */ }
     const e = extOf(url);
     const named = item.filename ? extOf(item.filename) : '';
     const big = item.fileSize > 0 && rules.min > 0 && item.fileSize >= rules.min;
-    if (!(rules.exts.includes(e) || rules.exts.includes(named) || big || (item.mime && /octet-stream|zip|x-msdownload/.test(item.mime)))) return;
+    if (!(rules.all || rules.exts.includes(e) || rules.exts.includes(named) || big || (item.mime && /octet-stream|zip|x-msdownload/.test(item.mime)))) return;
     if (rules.min && item.fileSize > 0 && item.fileSize < rules.min && !rules.exts.includes(e)) return;
     await send(url, { referer: item.referrer, fileName: item.filename ? item.filename.split(/[\\/]/).pop() : undefined, size: item.fileSize });
     api.downloads.cancel(item.id, () => { api.downloads.erase({ id: item.id }); });
@@ -53,6 +58,7 @@ function buildMenus() {
   api.contextMenus.removeAll(() => {
     getConfig().then((cfg) => {
       api.contextMenus.create({ id: 'th-link', title: tr(cfg.lang, 'ctx'), contexts: ['link', 'image', 'video', 'audio'] });
+      api.contextMenus.create({ id: 'th-links', title: tr(cfg.lang, 'ctxLinks'), contexts: ['page', 'selection'] });
       api.contextMenus.create({ id: 'th-page', title: tr(cfg.lang, 'ctxPage'), contexts: ['page'] });
     });
   });
@@ -64,6 +70,12 @@ api.contextMenus.onClicked.addListener(async (info, tab) => {
     if (info.menuItemId === 'th-link') {
       const url = info.linkUrl || info.srcUrl;
       if (url) await send(url, { referer: info.pageUrl || (tab && tab.url) });
+    } else if (info.menuItemId === 'th-links' && tab) {
+      api.tabs.sendMessage(tab.id, { type: 'collectLinks', selectionOnly: !!info.selectionText }, async (r) => {
+        const urls = (r && r.urls) || [];
+        if (urls.length) await bridge('/links', { method: 'POST', body: { urls, referer: tab.url, pageTitle: tab.title } });
+        else flash('0', '#B92B27');
+      });
     } else if (info.menuItemId === 'th-page' && tab) {
       const list = [...(media.get(tab.id) || new Map()).values()];
       if (list.length) await send(list[list.length - 1].url, { referer: tab.url, kind: 'media', pageTitle: tab.title });
@@ -92,7 +104,7 @@ api.webRequest.onHeadersReceived.addListener((d) => {
     const looks = MEDIA_CT.test(ct) || MEDIA_RE.test(d.url);
     if (!looks) return;
     if (!isHls && len > 0 && len < 300 * 1024) return; // tracking pixels, short UI sounds
-    if (/\.(ts|m4s)(\?|$)/i.test(d.url)) return;      // HLS fragments
+    if (/\.(ts|m4s)(\?|$)/i.test(d.url) || FRAGMENT_RE.test(d.url)) return; // HLS/DASH fragments & ranged player chunks
     addMedia(d.tabId, { url: d.url, type: isHls ? 'hls' : ct, size: len, at: Date.now() });
   });
 }, { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other'] }, ['responseHeaders']);
@@ -108,6 +120,7 @@ function updateBadge(tabId) {
 // ---- 4. messages from popup / content script ----
 api.runtime.onMessage.addListener((msg, sender, reply) => {
   (async () => {
+    if (msg.type === 'bypass') { bypassUntil = Date.now() + 6000; return reply({ ok: true }); }
     if (msg.type === 'getMedia') return reply({ media: [...(media.get(msg.tabId) || new Map()).values()] });
     if (msg.type === 'sendMedia') { await send(msg.url, { referer: msg.referer, kind: 'media', pageTitle: msg.title }); return reply({ ok: true }); }
     if (msg.type === 'ping') { try { const r = await bridge('/ping'); return reply({ ok: true, version: r.version }); } catch (e) { return reply({ ok: false, error: e.message }); } }

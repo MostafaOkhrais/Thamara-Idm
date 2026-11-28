@@ -74,7 +74,7 @@ class Bridge extends EventEmitter {
     if (req.method === 'GET' && p === '/ping') return ok({ app: 'thamara-dm', version: this.version });
     if (req.method === 'GET' && p === '/settings') {
       const s = this.manager.settings;
-      return ok({ captureExtensions: s.captureExtensions, captureMinSizeKB: s.captureMinSizeKB, language: s.language });
+      return ok({ captureExtensions: s.captureExtensions, captureMinSizeKB: s.captureMinSizeKB, captureAll: !!s.captureAll, excludeSites: s.excludeSites || [], language: s.language });
     }
     if (req.method === 'GET' && p === '/downloads') return ok({ downloads: this.manager.list() });
     if (req.method === 'POST' && (p === '/add' || p === '/media')) {
@@ -97,6 +97,12 @@ class Bridge extends EventEmitter {
       }
       this.emit('add-request', payload); // UI shows the "file info" dialog
       return ok({ ok: true });
+    }
+    if (req.method === 'POST' && p === '/links') {
+      const b = await this._body(req);
+      const urls = [...new Set((b.urls || []).filter((u) => /^https?:\/\//i.test(String(u))))].slice(0, 5000);
+      this.emit('links-request', { urls, referer: b.referer, pageTitle: b.pageTitle });
+      return ok({ ok: true, count: urls.length });
     }
     return this._json(res, 404, { error: 'not found' }, cors);
   }

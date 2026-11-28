@@ -32,8 +32,10 @@ const DEFAULT_SETTINGS = {
   proxy: { enabled: false, host: '', port: 0, user: '', pass: '' },
   clipboardMonitor: true,
   notifications: true,
-  captureExtensions: ['zip', 'rar', '7z', 'gz', 'tar', 'iso', 'exe', 'msi', 'dmg', 'deb', 'rpm', 'apk', 'pdf', 'mp3', 'mp4', 'mkv', 'avi', 'mov', 'webm', 'flac', 'docx', 'xlsx', 'pptx'],
+  captureExtensions: ['zip', 'rar', '7z', 'gz', 'tgz', 'bz2', 'xz', 'tar', 'iso', 'img', 'exe', 'msi', 'msix', 'dmg', 'pkg', 'deb', 'rpm', 'apk', 'appimage', 'jar', 'pdf', 'epub', 'mp3', 'm4a', 'wav', 'flac', 'ogg', 'mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'mpg', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'csv', 'torrent', 'bin'],
   captureMinSizeKB: 0,
+  captureAll: false,      // capture every http(s) download, not just the listed types
+  excludeSites: [],       // hosts the extension must never intercept (suffix match)
   runOnStartup: false,
   postCommand: '', // optional command run after completion; %FILE% is replaced
   categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),

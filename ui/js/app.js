@@ -295,6 +295,7 @@
     if (p.kind === 'media' && /\.m3u8(\?|$)/i.test(p.url)) p.type = 'hls';
     Dialogs.fileInfoDialog({ url: p.url, fileName: p.fileName, type: p.type, headers: p.headers }).catch((e) => toast({ kind: 'bad', title: t('d_checkFail'), sub: p.url }));
   });
+  window.thamara.on('links-request', (p) => Dialogs.linksDialog(p));
   window.thamara.on('focus-add', () => Dialogs.addDialog());
   window.thamara.on('power-countdown', (p) => Dialogs.powerDialog(p));
   let lastClipToast = '';

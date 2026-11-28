@@ -191,6 +191,28 @@
     return ctl;
   }
 
+  // ---------- Links from the browser ("Download all links") ----------
+  function linksDialog({ urls, referer }) {
+    const body = h(`<div style="display:flex;flex-direction:column;gap:12px"><div class="inline"><input type="text" id="lf" class="in ltr" placeholder="${esc(t('l_filter'))}"><span class="chip" id="lc"></span></div><div class="listbox" id="ll"></div></div>`);
+    const draw = () => {
+      const q = $('#lf', body).value.trim().toLowerCase();
+      const shown = urls.filter((u) => !q || u.toLowerCase().includes(q));
+      $('#ll', body).innerHTML = shown.slice(0, 1500).map((u) => `<label><input type="checkbox" data-u="${esc(u)}"><span class="mono ltr" style="overflow-wrap:anywhere">${esc(u)}</span></label>`).join('');
+      $('#lc', body).textContent = t('l_found', shown.length);
+    };
+    $('#lf', body).addEventListener('input', draw);
+    open({ title: t('l_title'), icon: icon_('link', 22), body, wide: true, buttons: [
+      { label: t('g_all'), grow: true, close: false, onClick: () => { const all = $$('#ll input', body); const on = !all.every((x) => x.checked); all.forEach((x) => { x.checked = on; }); return false; } },
+      { label: t('d_cancel') },
+      { label: t('g_addSel'), kind: 'cta', onClick: async () => {
+        const sel = $$('#ll input', body).filter((x) => x.checked).map((x) => x.dataset.u); if (!sel.length) return false;
+        await api()('addMany', sel, { start: false, queue: true, headers: { referer } });
+        window.App.toast({ kind: 'ok', title: t('d_batchAdded', sel.length), actions: [{ label: t('startQueue'), kind: 'cta', onClick: () => api()('startQueue') }] });
+      } },
+    ] });
+    draw();
+  }
+
   // ---------- Refresh address ----------
   function refreshDialog(id) {
     const body = h(`<div style="display:flex;flex-direction:column;gap:14px"><div class="hint">${esc(t('rf_hint'))}</div>
@@ -241,7 +263,9 @@
         <div class="listbox" style="max-height:none">${s.categories.map((c) => `<label style="cursor:default"><span style="min-width:110px;font-weight:600">${esc(c.name[I18N.lang])}</span><span class="mono ltr hint">${esc(c.dir || (s.downloadRoot + '/' + c.folder))}</span></label>`).join('')}</div>`,
       () => `
         <div class="field"><label>${esc(t('o_capExt'))}</label><textarea id="o_ext" class="ltr" spellcheck="false" style="min-height:96px"></textarea></div>
-        <div class="field"><label>${esc(t('o_capMin'))}</label><input type="number" id="o_min" min="0" class="in"></div>`,
+        <div class="field"><label>${esc(t('o_capMin'))}</label><input type="number" id="o_min" min="0" class="in"></div>
+        <label class="check"><input type="checkbox" id="o_capall"> ${esc(t('o_capAll'))}</label>
+        <div class="field"><label>${esc(t('o_excl'))}</label><textarea id="o_excl" class="ltr" spellcheck="false" style="min-height:80px"></textarea></div>`,
       () => `
         <div class="hint">${esc(t('o_bhint'))}</div>
         <div class="row2"><div class="field"><label>${esc(t('o_bport'))}</label><input type="text" class="in mono" readonly value="${br.port}"></div></div>
@@ -262,7 +286,7 @@
       if (g('o_conn')) { s.connections = Number(g('o_conn').value); s.maxConcurrent = Number(g('o_maxc').value); s.speedLimit = Math.max(0, Number(g('o_speed').value) || 0); s.retries = Number(g('o_retries').value); s.timeout = Number(g('o_timeout').value); s.userAgent = g('o_ua').value.trim(); s.stallSeconds = Number(g('o_stall').value) || 15; s.autoRetryMax = Number(g('o_ar').value); s.resumeOnStart = g('o_rs').checked;
         s.proxy = { enabled: g('o_proxy').checked, host: g('o_phost').value.trim(), port: Number(g('o_pport').value) || 0, user: g('o_puser').value, pass: g('o_ppass').value }; }
       if (g('o_root')) { s.downloadRoot = g('o_root').value.trim(); s.autoCategorize = g('o_autocat').checked; }
-      if (g('o_ext')) { s.captureExtensions = g('o_ext').value.split(/[\s,]+/).map((x) => x.replace(/^\./, '').toLowerCase()).filter(Boolean); s.captureMinSizeKB = Number(g('o_min').value) || 0; }
+      if (g('o_ext')) { s.captureExtensions = g('o_ext').value.split(/[\s,]+/).map((x) => x.replace(/^\./, '').toLowerCase()).filter(Boolean); s.captureMinSizeKB = Number(g('o_min').value) || 0; s.captureAll = g('o_capall').checked; s.excludeSites = g('o_excl').value.split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean); }
     };
     const fill = () => {
       const g = (id) => $('#' + id, body);
@@ -270,7 +294,7 @@
       if (g('o_conn')) { g('o_conn').value = String(s.connections); g('o_maxc').value = s.maxConcurrent; g('o_speed').value = s.speedLimit; g('o_retries').value = s.retries; g('o_timeout').value = s.timeout; g('o_ua').value = s.userAgent || ''; g('o_stall').value = s.stallSeconds || 15; g('o_ar').value = s.autoRetryMax; g('o_rs').checked = s.resumeOnStart !== false;
         g('o_proxy').checked = s.proxy.enabled; g('o_phost').value = s.proxy.host; g('o_pport').value = s.proxy.port || ''; g('o_puser').value = s.proxy.user || ''; g('o_ppass').value = s.proxy.pass || ''; }
       if (g('o_root')) { g('o_root').value = s.downloadRoot; g('o_autocat').checked = s.autoCategorize; g('o_browse').addEventListener('click', async () => { const f = await api()('pickFolder'); if (f) g('o_root').value = f; }); }
-      if (g('o_ext')) { g('o_ext').value = s.captureExtensions.join(', '); g('o_min').value = s.captureMinSizeKB || 0; }
+      if (g('o_ext')) { g('o_ext').value = s.captureExtensions.join(', '); g('o_min').value = s.captureMinSizeKB || 0; g('o_capall').checked = !!s.captureAll; g('o_excl').value = (s.excludeSites || []).join('\n'); }
       if (g('o_tcopy')) g('o_tcopy').addEventListener('click', async () => { await api()('copyText', br.token); window.App.toast({ kind: 'ok', title: t('o_copied') }); });
     };
     const show = (i) => { gather(); cur = i; body.innerHTML = pages[i](); fill(); $$('.tabs button', ctl.el).forEach((b, j) => b.classList.toggle('on', j === i)); };
@@ -356,5 +380,5 @@
     timer = setInterval(() => { left--; if (left <= 0) { clearInterval(timer); api()('powerExecute', action); ctl.close(); } else upd(); }, 1000);
   }
 
-  window.Dialogs = { open, confirmDlg, addDialog, fileInfoDialog, progressDialog, refreshDialog, optionsDialog, schedulerDialog, grabberDialog, powerDialog };
+  window.Dialogs = { open, confirmDlg, addDialog, fileInfoDialog, progressDialog, linksDialog, refreshDialog, optionsDialog, schedulerDialog, grabberDialog, powerDialog };
 })();

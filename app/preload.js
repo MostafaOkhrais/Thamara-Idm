@@ -1,6 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-const EVENTS = new Set(['added', 'update', 'progress', 'removed', 'queue', 'settings', 'add-request', 'clipboard-url', 'completed', 'failed', 'power-countdown', 'queue-finished', 'toast', 'focus-add']);
+const EVENTS = new Set(['added', 'update', 'progress', 'removed', 'queue', 'settings', 'add-request', 'clipboard-url', 'completed', 'failed', 'power-countdown', 'queue-finished', 'toast', 'focus-add', 'links-request']);
 contextBridge.exposeInMainWorld('thamara', {
   call: (name, ...args) => ipcRenderer.invoke('api', name, ...args),
   on: (ev, cb) => {

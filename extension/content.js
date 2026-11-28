@@ -1,8 +1,18 @@
 'use strict';
 /* Floating "Download with Thamara" pill on pages that play detected media. Shadow DOM; no page styles leak in. */
 (() => {
-  if (window.top !== window) return;
   const api = (typeof browser !== 'undefined' && browser.runtime) ? browser : chrome;
+  // Alt+click on a link: skip interception so the browser downloads it normally (IDM-style modifier bypass).
+  document.addEventListener('click', (e) => { if (e.altKey && e.target.closest && e.target.closest('a[href]')) api.runtime.sendMessage({ type: 'bypass' }); }, true);
+  // "Download all links": links inside the selection, or all links of the page.
+  api.runtime.onMessage.addListener((msg, _s, reply) => {
+    if (msg.type !== 'collectLinks') return;
+    let anchors = [...document.querySelectorAll('a[href]')];
+    const sel = window.getSelection();
+    if (msg.selectionOnly && sel && sel.rangeCount) anchors = anchors.filter((a) => sel.containsNode(a, true));
+    reply({ urls: anchors.map((a) => a.href).filter((u) => /^https?:/i.test(u)) });
+  });
+  if (window.top !== window) return;
   let host = null, timer = null;
   const MARK = '<svg viewBox="0 -4 100 114" width="14" height="16"><path d="M0 60H21A29 29 0 0 0 79 60H100A50 50 0 0 1 0 60Z" fill="#F7F5F0"/><circle cx="32" cy="40" r="11.5" fill="#F7F5F0"/><circle cx="68" cy="40" r="11.5" fill="#F7F5F0"/><circle cx="50" cy="8.9" r="11.5" fill="#E37850"/></svg>';
   function ensure(lang) {

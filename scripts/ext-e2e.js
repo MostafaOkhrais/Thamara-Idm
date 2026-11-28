@@ -41,5 +41,17 @@ const { Bridge } = require('../engine/bridge');
     media = await sw.evaluate((id) => [...(media.get(id) || new Map()).values()], tab.id);
   }
   ok(media.some((x) => /video\.mp4/.test(x.url)), 'video request detected by sniffer');
+  // 4) fragments with range= are not offered as downloadable media
+  ok(!media.some((x) => /[?&]range=/.test(x.url)), 'no fragment URLs in media list');
+  // 5) excluded sites are not captured
+  m.settings.excludeSites = ['127.0.0.1']; await sw.evaluate(() => { capCache.at = 0; });
+  const before = reqs.length;
+  await page.evaluate(() => document.getElementById('dl').click()); await page.waitForTimeout(1500);
+  ok(reqs.length === before, 'excluded site is not intercepted');
+  m.settings.excludeSites = []; await sw.evaluate(() => { capCache.at = 0; });
+  // 6) download-all-links flows through the bridge
+  const links = []; b.on('links-request', (p) => links.push(p));
+  await sw.evaluate(() => bridge('/links', { method: 'POST', body: { urls: ['http://a/1.zip', 'http://a/1.zip', 'javascript:x', 'http://a/2.zip'], referer: 'http://a/' } }));
+  ok(links.length === 1 && links[0].urls.length === 2, 'links list de-duplicated and validated');
   await ctx.close(); await b.stop(); await m.shutdown(); await srv.close();
 })().catch((e) => { console.error(e); process.exit(1); });
