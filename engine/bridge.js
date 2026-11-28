@@ -18,6 +18,29 @@ class Bridge extends EventEmitter {
     this.port = port;
     this.version = version;
     this.server = null;
+    this.pairs = new Map(); // id -> { origin, status, at }
+    this.pairLog = [];
+  }
+
+  // ---- one-click pairing: the extension asks, the user approves inside the app ----
+  _pairStart(origin) {
+    const now = Date.now();
+    for (const [id, p] of this.pairs) if (now - p.at > 120000) this.pairs.delete(id);
+    this.pairLog = this.pairLog.filter((t) => now - t < 60000);
+    if (this.pairLog.length >= 6) throw Object.assign(new Error('too many pairing requests'), { code: 429 });
+    for (const [id, p] of this.pairs) if (p.origin === origin && p.status === 'pending') return id; // one pending per origin
+    this.pairLog.push(now);
+    const id = crypto.randomBytes(16).toString('hex');
+    this.pairs.set(id, { origin, status: 'pending', at: now });
+    this.emit('pair-request', { id, origin });
+    return id;
+  }
+
+  decidePair(id, allow) {
+    const p = this.pairs.get(id);
+    if (!p || p.status !== 'pending') return false;
+    p.status = allow ? 'approved' : 'denied';
+    return true;
   }
 
   _tokenOk(t) {
@@ -66,6 +89,23 @@ class Bridge extends EventEmitter {
       'Access-Control-Allow-Headers': 'content-type, x-thamara-token', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     } : {};
     if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+    // Pairing endpoints are reachable without a token, but ONLY from a browser-extension origin.
+    if (req.url.startsWith('/pair')) {
+      // POST must carry an extension Origin. Polling is authorised by the unguessable 128-bit pairing id that only
+      // the POST caller received (Chrome omits Origin on same-permission GETs from extensions, so it cannot be required).
+      if (req.method === 'POST' && !extOrigin) return this._json(res, 403, { error: 'extension origin required' });
+      if (req.method === 'POST' && req.url === '/pair') {
+        try { return this._json(res, 200, { id: this._pairStart(origin) }, cors); } catch (e) { return this._json(res, e.code || 500, { error: e.message }, cors); }
+      }
+      const m = /^\/pair\/([0-9a-f]{32})$/.exec(req.url);
+      const p = m && this.pairs.get(m[1]);
+      if (req.method === 'GET' && p) {
+        if (p.status === 'approved') { this.pairs.delete(m[1]); return this._json(res, 200, { status: 'approved', token: this.token, version: this.version }, cors); }
+        if (p.status === 'denied') { this.pairs.delete(m[1]); return this._json(res, 200, { status: 'denied' }, cors); }
+        return this._json(res, 200, { status: 'pending' }, cors);
+      }
+      return this._json(res, 404, { error: 'unknown pairing' }, cors);
+    }
     if (!this._tokenOk(req.headers['x-thamara-token'])) return this._json(res, 401, { error: 'invalid token' }, cors);
     const url = new URL(req.url, 'http://127.0.0.1');
     const p = url.pathname;

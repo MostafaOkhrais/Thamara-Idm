@@ -7,6 +7,7 @@
   $('cap').checked = cfg.enabled; $('med').checked = cfg.captureMedia;
   $('cap').onchange = (e) => setConfig({ enabled: e.target.checked }); $('med').onchange = (e) => setConfig({ captureMedia: e.target.checked });
   $('opts').onclick = (e) => { e.preventDefault(); api.runtime.openOptionsPage(); };
+  $('stx').onclick = () => { if (!$('st').classList.contains('ok')) { $('stx').textContent = tr(L, 'pairing'); api.runtime.sendMessage({ type: 'pair' }, () => location.reload()); } };
   const st = (cls, k) => { $('st').className = 'st ' + cls; $('stx').textContent = tr(L, k); };
   api.runtime.sendMessage({ type: 'ping' }, (r) => {
     if (r && r.ok) st('ok', 'connected'); else if (!cfg.token) st('bad', 'notPaired'); else if (r && r.error === 'bad-token') st('bad', 'badToken'); else st('bad', 'offline');

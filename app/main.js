@@ -123,6 +123,7 @@ const api = {
     if (list.length === 1) send('add-request', { url: list[0], kind: 'download' }); else if (list.length) send('links-request', { urls: list });
   },
   showMain: () => showWindow(),
+  pairDecision: (id, allow) => bridge.decidePair(id, !!allow),
   powerExecute: (action) => require('./power').execute(action),
   quit: () => { quitting = true; app.quit(); },
   version: () => app.getVersion(),
@@ -170,6 +171,7 @@ async function boot() {
   bridge = new Bridge(manager, { token, port: Number(process.env.THAMARA_PORT) || DEFAULT_PORT, version: app.getVersion() });
   try { await bridge.start(); } catch (_) { bridge.port = 0; await bridge.start(); }
   bridge.on('add-request', (p) => { showWindow(); send('add-request', p); });
+  bridge.on('pair-request', (p) => { showWindow(); send('pair-request', p); });
   bridge.on('links-request', (p) => { showWindow(); send('links-request', p); });
 
   for (const ev of ['added', 'update', 'progress', 'removed', 'queue', 'settings', 'queue-finished']) manager.on(ev, (d) => send(ev, d));

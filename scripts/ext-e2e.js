@@ -16,7 +16,12 @@ const { Bridge } = require('../engine/bridge');
     headless: false, args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`, '--no-sandbox'], acceptDownloads: false,
   });
   let sw = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
-  await sw.evaluate(([t, p]) => new Promise((r) => chrome.storage.local.set({ token: t, port: p, enabled: true, captureMedia: true }, r)), [b.token, port]);
+  // Pairing is automatic: no token is typed anywhere. The app side "approves" the request.
+  b.on('pair-request', (p) => b.decidePair(p.id, true));
+  await sw.evaluate((p) => new Promise((r) => chrome.storage.local.set({ port: p, token: '', enabled: true, captureMedia: true }, r)), port);
+  const paired = await sw.evaluate(() => ensurePaired());
+  const gotToken = await sw.evaluate(() => getConfig().then((c) => c.token));
+  console.log((paired && gotToken === b.token ? 'PASS ' : 'FAIL ') + 'extension auto-paired (no manual token)'); if (!(paired && gotToken === b.token)) process.exitCode = 1;
   const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + msg); if (!c) process.exitCode = 1; };
   const page = await ctx.newPage();
   await page.goto(srv.base + '/page.html');

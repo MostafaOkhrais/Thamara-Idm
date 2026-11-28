@@ -224,6 +224,14 @@
     ] });
   }
 
+  function pairDialog({ id, origin }) {
+    const body = h(`<div style="display:flex;flex-direction:column;gap:12px"><p style="margin:0">${esc(t('pr_msg'))}</p><div class="mono hint ltr" style="user-select:text">${esc(origin)}</div></div>`);
+    open({ title: t('pr_title'), icon: icon_('shield', 22), body, buttons: [
+      { label: t('pr_deny'), onClick: () => api()('pairDecision', id, false) },
+      { label: t('pr_allow'), kind: 'cta', onClick: () => api()('pairDecision', id, true) },
+    ] });
+  }
+
   // ---------- Refresh address ----------
   function refreshDialog(id) {
     const body = h(`<div style="display:flex;flex-direction:column;gap:14px"><div class="hint">${esc(t('rf_hint'))}</div>
@@ -394,5 +402,5 @@
     timer = setInterval(() => { left--; if (left <= 0) { clearInterval(timer); api()('powerExecute', action); ctl.close(); } else upd(); }, 1000);
   }
 
-  window.Dialogs = { open, confirmDlg, addDialog, fileInfoDialog, progressDialog, queueDialog, linksDialog, refreshDialog, optionsDialog, schedulerDialog, grabberDialog, powerDialog };
+  window.Dialogs = { open, confirmDlg, addDialog, fileInfoDialog, progressDialog, pairDialog, queueDialog, linksDialog, refreshDialog, optionsDialog, schedulerDialog, grabberDialog, powerDialog };
 })();

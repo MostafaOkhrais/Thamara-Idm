@@ -40,3 +40,27 @@ test('bridge security: token, origin, host header', async () => {
     assert.equal(r.status, 200); assert.equal(added.length, 1); assert.equal(added[0].headers.cookie, 'a=b');
   } finally { await b.stop(); await m.shutdown(); }
 });
+
+test('one-click pairing: approval inside the app releases the token; web pages and other origins cannot', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'th-p-'));
+  const m = new Manager({ dataDir: dir, settings: { downloadRoot: dir } }); await m.init();
+  const b = new Bridge(m, { port: 0 }); const port = await b.start();
+  const asked = []; b.on('pair-request', (p) => asked.push(p));
+  const EXT = { origin: 'chrome-extension://abcdef' };
+  try {
+    assert.equal((await req(port, { method: 'POST', path: '/pair' })).status, 403, 'no origin');
+    assert.equal((await req(port, { method: 'POST', path: '/pair', headers: { origin: 'https://evil.example' } })).status, 403, 'web page');
+    const r = await req(port, { method: 'POST', path: '/pair', headers: EXT });
+    assert.equal(r.status, 200); const id = r.json.id; assert.equal(asked.length, 1);
+    assert.equal((await req(port, { path: '/pair/' + id, headers: EXT })).json.status, 'pending');
+    assert.equal((await req(port, { path: '/pair/' + '0'.repeat(32), headers: EXT })).status, 404, 'unknown id');
+    assert.equal((await req(port, { path: '/pair/' + id, headers: { origin: 'https://evil.example' } })).status, 403, 'web page cannot poll');
+    assert.equal((await req(port, { method: 'POST', path: '/pair', headers: EXT })).json.id, id, 'one pending per origin');
+    b.decidePair(id, true);
+    const done = await req(port, { path: '/pair/' + id, headers: EXT });
+    assert.equal(done.json.status, 'approved'); assert.equal(done.json.token, b.token);
+    assert.equal((await req(port, { path: '/pair/' + id, headers: EXT })).status, 404, 'single use');
+    const id2 = (await req(port, { method: 'POST', path: '/pair', headers: EXT })).json.id; b.decidePair(id2, false);
+    assert.equal((await req(port, { path: '/pair/' + id2, headers: EXT })).json.status, 'denied');
+  } finally { await b.stop(); await m.shutdown(); }
+});
