@@ -4,6 +4,7 @@ try { importScripts('common.js'); } catch (_) { /* Firefox event page loads it v
 
 const media = new Map();           // tabId -> Map(url -> item)
 const ours = new Set();            // download ids we re-issued (avoid loops)
+const ourUrls = new Map();         // url -> time: downloads we hand back to the browser (onCreated fires before download()'s callback)
 let capCache = { at: 0, exts: [], min: 0, all: false, exclude: [] };
 let bypassUntil = 0;               // Alt+click: let the browser handle the next download itself
 
@@ -43,24 +44,38 @@ api.alarms.onAlarm.addListener((a) => { if (a.name === 'th-pair') ensurePaired()
 
 // ---- 1. intercept browser downloads ----
 api.downloads.onCreated.addListener(async (item) => {
+  let paused = false;
+  const resume = () => { if (paused) { paused = false; try { api.downloads.resume(item.id); } catch (_) { /* gone */ } } };
   try {
-    if (ours.has(item.id)) return;
-    const cfg = await getConfig();
-    if (!cfg.enabled || !cfg.token) return;
     const url = item.finalUrl || item.url;
+    if (ours.has(item.id)) return;
+    for (const [u, t] of ourUrls) { if (Date.now() - t > 60000) ourUrls.delete(u); }
+    if (ourUrls.has(item.url) || ourUrls.has(url)) { ours.add(item.id); return; }
     if (!/^https?:/i.test(url)) return; // blob:, data:, file: are handled by the browser
-    if (Date.now() < bypassUntil) return;
+    // Hold the browser's own download while we decide, so small files are never saved twice.
+    try { api.downloads.pause(item.id); paused = true; } catch (_) { /* cannot pause: fall through */ }
+    const cfg = await getConfig();
+    if (!cfg.enabled || !cfg.token || Date.now() < bypassUntil) return resume();
     const rules = await captureRules();
-    try { const host = new URL(url).hostname; const ref = item.referrer ? new URL(item.referrer).hostname : '';
-      if (rules.exclude.some((x) => x && (host === x || host.endsWith('.' + x) || ref === x || ref.endsWith('.' + x)))) return; } catch (_) { /* ignore */ }
+    try {
+      const host = new URL(url).hostname; const ref = item.referrer ? new URL(item.referrer).hostname : '';
+      if (rules.exclude.some((x) => x && (host === x || host.endsWith('.' + x) || ref === x || ref.endsWith('.' + x)))) return resume();
+    } catch (_) { /* ignore */ }
     const e = extOf(url);
     const named = item.filename ? extOf(item.filename) : '';
     const big = item.fileSize > 0 && rules.min > 0 && item.fileSize >= rules.min;
-    if (!(rules.all || rules.exts.includes(e) || rules.exts.includes(named) || big || (item.mime && /octet-stream|zip|x-msdownload/.test(item.mime)))) return;
-    if (rules.min && item.fileSize > 0 && item.fileSize < rules.min && !rules.exts.includes(e)) return;
-    await send(url, { referer: item.referrer, fileName: item.filename ? item.filename.split(/[\\/]/).pop() : undefined, size: item.fileSize });
-    api.downloads.cancel(item.id, () => { api.downloads.erase({ id: item.id }); });
-  } catch (_) { /* app offline or not paired: let the browser keep the download */ }
+    const wanted = rules.all || rules.exts.includes(e) || rules.exts.includes(named) || big || (item.mime && /octet-stream|zip|x-msdownload/.test(item.mime));
+    if (!wanted || (rules.min && item.fileSize > 0 && item.fileSize < rules.min && !rules.exts.includes(e))) return resume();
+    // Captured: remove the browser's copy first, then hand over. If the app is unreachable, give the download back.
+    await new Promise((r) => api.downloads.cancel(item.id, () => { api.downloads.erase({ id: item.id }, () => r()); }));
+    paused = false;
+    try {
+      await send(url, { referer: item.referrer, fileName: item.filename ? item.filename.split(/[\\/]/).pop() : undefined, size: item.fileSize });
+    } catch (_) {
+      ourUrls.set(url, Date.now());
+      api.downloads.download({ url }, (id) => { if (id != null) ours.add(id); }); // app offline: the browser keeps the download
+    }
+  } catch (_) { resume(); /* never lose a download because of an extension error */ }
 });
 
 // ---- 2. context menus ----

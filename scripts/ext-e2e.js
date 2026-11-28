@@ -58,5 +58,13 @@ const { Bridge } = require('../engine/bridge');
   const links = []; b.on('links-request', (p) => links.push(p));
   await sw.evaluate(() => bridge('/links', { method: 'POST', body: { urls: ['http://a/1.zip', 'http://a/1.zip', 'javascript:x', 'http://a/2.zip'], referer: 'http://a/' } }));
   ok(links.length === 1 && links[0].urls.length === 2, 'links list de-duplicated and validated');
-  await ctx.close(); await b.stop(); await m.shutdown(); await srv.close();
+  // 7) app offline: the browser must keep the download (never lose it)
+  await sw.evaluate(() => { capCache.at = 0; return captureRules(); }); // refresh rules while the app is still up
+  b.server.closeAllConnections(); await b.stop();
+  const page2 = await ctx.newPage(); await page2.goto(srv.base + '/page.html');
+  await page2.evaluate(() => document.getElementById('dl').click()); await page2.waitForTimeout(3500);
+  // (Playwright itself cancels browser downloads, so check that the extension re-issued it rather than its final state)
+  const kept = await sw.evaluate(() => new Promise((r) => chrome.downloads.search({}, (items) => r(items.filter((i) => ours.has(i.id)).length))));
+  ok(kept >= 1, 'app offline: download handed back to the browser');
+  await ctx.close(); await m.shutdown(); await srv.close();
 })().catch((e) => { console.error(e); process.exit(1); });

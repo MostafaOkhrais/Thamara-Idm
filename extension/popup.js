@@ -15,7 +15,7 @@
   const [tab] = await new Promise((res) => api.tabs.query({ active: true, currentWindow: true }, res));
   api.runtime.sendMessage({ type: 'getMedia', tabId: tab.id }, (r) => {
     const list = (r && r.media) || []; const box = $('list'); box.innerHTML = '';
-    if (!list.length) { box.innerHTML = `<div class="empty">${tr(L, 'none')}</div>`; return; }
+    if (!list.length) { const e = document.createElement('div'); e.className = 'empty'; e.textContent = tr(L, 'none'); box.appendChild(e); return; }
     for (const m of list.slice().reverse()) {
       const el = document.createElement('div'); el.className = 'item';
       const u = document.createElement('span'); u.className = 'u'; u.textContent = m.url; u.title = m.url;

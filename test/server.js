@@ -18,6 +18,7 @@ function createServer() {
     state.hits.push({ method: req.method, path: p, range: req.headers.range, ifRange: req.headers['if-range'], auth: req.headers.authorization, cookie: req.headers.cookie, referer: req.headers.referer });
     if (p === '/page.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<html><body><a id="dl" href="/dl.zip" download>get</a><video id="v" src="/video.mp4" controls muted></video></body></html>'); }
     if (p === '/media-page.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(`<html><head><title>Demo &amp; Page</title><meta property="og:video" content="/video.mp4"></head><body><video><source src="clips/a.webm" type="video/webm"></video><script>var cfg={"hls":"http:\\/\\/127.0.0.1:1\\/live\\/master.m3u8?t=1\\u0026x=2"};</script><a href="/drm-file.mpd">x</a><img src="/pic.png"></body></html>`); }
+    if (p === '/auto.html') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<html><body><a id="dl" href="/dl.zip" download>get</a><script>setTimeout(()=>document.getElementById("dl").click(),7000)</script></body></html>'); }
     if (p === '/redirect') { res.writeHead(302, { Location: '/big.bin' }); return res.end(); }
     if (p === '/redirect-loop') { res.writeHead(302, { Location: '/redirect-loop' }); return res.end(); }
     if (p === '/404') { res.writeHead(404); return res.end('nope'); }
