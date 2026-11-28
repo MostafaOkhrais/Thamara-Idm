@@ -7,7 +7,7 @@
   "private": true,
   "scripts": {
     "start": "electron . --no-sandbox",
-    "test": "node --test test/",
+    "test": "node --test test/*.test.js",
     "icons": "node scripts/build-icons.js",
     "dist": "electron-builder"
   },

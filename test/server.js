@@ -1,0 +1,72 @@
+'use strict';
+// Test HTTP server with range support, throttling, drops, redirects, etc.
+const http = require('http');
+const crypto = require('crypto');
+
+function createServer() {
+  const files = {
+    big: crypto.randomBytes(6 * 1024 * 1024),
+    small: crypto.randomBytes(50 * 1024),
+    changing: crypto.randomBytes(2 * 1024 * 1024),
+    changing2: crypto.randomBytes(2 * 1024 * 1024),
+  };
+  const state = { dropOnce: new Set(), changed: false, hits: [], limitConns: 0, active: 0, throttle: {}, maxActive: 0 };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const p = url.pathname;
+    state.hits.push({ method: req.method, path: p, range: req.headers.range, ifRange: req.headers['if-range'], auth: req.headers.authorization, cookie: req.headers.cookie, referer: req.headers.referer });
+    if (p === '/redirect') { res.writeHead(302, { Location: '/big.bin' }); return res.end(); }
+    if (p === '/redirect-loop') { res.writeHead(302, { Location: '/redirect-loop' }); return res.end(); }
+    if (p === '/404') { res.writeHead(404); return res.end('nope'); }
+    if (p === '/auth.bin') {
+      if (req.headers.authorization !== 'Basic ' + Buffer.from('u:p').toString('base64')) { res.writeHead(401); return res.end(); }
+    }
+    let key = { '/big.bin': 'big', '/auth.bin': 'small', '/small.bin': 'small', '/norange.bin': 'big', '/nohead.bin': 'big',
+      '/drop.bin': 'big', '/changing.bin': state.changed ? 'changing2' : 'changing', '/slow.bin': 'big', '/cd.bin': 'small', '/limit.bin': 'big', '/unknown.bin': 'small' }[p];
+    if (!key) { res.writeHead(404); return res.end(); }
+    const body = files[key];
+    const etag = `"${key}"`;
+    const norange = p === '/norange.bin' || p === '/unknown.bin';
+    if (req.method === 'HEAD' && p === '/nohead.bin') { res.writeHead(405); return res.end(); }
+    const headers = { 'Content-Type': 'application/octet-stream', ETag: etag, 'Last-Modified': 'Wed, 01 Jan 2020 00:00:00 GMT' };
+    if (p === '/cd.bin') headers['Content-Disposition'] = "attachment; filename*=UTF-8''%D9%85%D9%84%D9%81%20%D8%AB%D9%85%D8%B1%D8%A9.zip";
+    if (!norange) headers['Accept-Ranges'] = 'bytes';
+    let start = 0, end = body.length - 1, status = 200;
+    const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+    let ifRangeOk = !req.headers['if-range'] || req.headers['if-range'] === etag || req.headers['if-range'] === headers['Last-Modified'];
+    if (m && !norange && ifRangeOk) {
+      start = parseInt(m[1], 10);
+      end = m[2] ? Math.min(parseInt(m[2], 10), body.length - 1) : body.length - 1;
+      if (start >= body.length) { res.writeHead(416, { 'Content-Range': `bytes */${body.length}` }); return res.end(); }
+      status = 206;
+      headers['Content-Range'] = `bytes ${start}-${end}/${body.length}`;
+    }
+    if (p !== '/unknown.bin') headers['Content-Length'] = end - start + 1;
+    if (p === '/limit.bin') {
+      if (state.limitConns && state.active >= state.limitConns) { res.writeHead(429, { 'Retry-After': '1' }); return res.end(); }
+    }
+    res.writeHead(status, headers);
+    if (req.method === 'HEAD') return res.end();
+    state.active++; state.maxActive = Math.max(state.maxActive, state.active);
+    req.on('close', () => { state.active--; });
+    let pos = start;
+    const dropAt = p === '/drop.bin' && !state.dropOnce.has(req.headers.range || 'all') ? start + 400 * 1024 : -1;
+    const chunk = 64 * 1024;
+    const delay = state.onlyFirst && start > 0 ? 0 : (state.throttle[p] || 0);
+    const tick = () => {
+      if (res.destroyed) return;
+      if (dropAt >= 0 && pos >= dropAt) { state.dropOnce.add(req.headers.range || 'all'); return res.destroy(); }
+      if (pos > end) return res.end();
+      const next = Math.min(end + 1, pos + chunk);
+      const ok = res.write(body.subarray(pos, next));
+      pos = next;
+      if (delay) setTimeout(tick, delay); else if (ok) setImmediate(tick); else res.once('drain', tick);
+    };
+    tick();
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => {
+    const port = server.address().port;
+    resolve({ server, port, base: `http://127.0.0.1:${port}`, files, state, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) });
+  }));
+}
+module.exports = { createServer };
