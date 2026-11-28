@@ -14,7 +14,9 @@
     "shots": "xvfb-run -a node scripts/ui-shots.js",
     "dist:linux": "electron-builder --linux AppImage deb",
     "dist:win": "electron-builder --win nsis portable",
-    "dist:mac": "electron-builder --mac dmg"
+    "dist:mac": "electron-builder --mac dmg",
+    "ext:build": "node scripts/build-extension.js",
+    "test:ext:firefox": "node scripts/ext-e2e-firefox.js"
   },
   "devDependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",

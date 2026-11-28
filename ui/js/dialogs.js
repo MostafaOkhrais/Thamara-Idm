@@ -306,6 +306,9 @@
         <label class="check"><input type="checkbox" id="o_capall"> ${esc(t('o_capAll'))}</label>
         <div class="field"><label>${esc(t('o_excl'))}</label><textarea id="o_excl" class="ltr" spellcheck="false" style="min-height:80px"></textarea></div>`,
       () => `
+        <div class="sec-title">${esc(t('b_title'))}</div><div class="hint">${esc(t('b_hint'))}</div>
+        <div id="o_browsers" style="display:flex;flex-direction:column;gap:8px"></div>
+        <div><button class="btn sm" id="o_folder">${icon_('folder', 16)}${esc(t('b_folder'))}</button></div>
         <div class="hint">${esc(t('o_bhint'))}</div>
         <div class="row2"><div class="field"><label>${esc(t('o_bport'))}</label><input type="text" class="in mono" readonly value="${br.port}"></div></div>
         <div class="field"><label>${esc(t('o_btoken'))}</label><div class="inline"><input type="text" id="o_token" class="in mono" readonly value="${esc(br.token)}"><button class="btn" id="o_tcopy">${icon_('copy', 18)}${esc(t('o_copy'))}</button></div></div>`,
@@ -335,7 +338,24 @@
         g('o_proxy').checked = s.proxy.enabled; g('o_phost').value = s.proxy.host; g('o_pport').value = s.proxy.port || ''; g('o_puser').value = s.proxy.user || ''; g('o_ppass').value = s.proxy.pass || ''; }
       if (g('o_root')) { g('o_root').value = s.downloadRoot; g('o_autocat').checked = s.autoCategorize; g('o_browse').addEventListener('click', async () => { const f = await api()('pickFolder'); if (f) g('o_root').value = f; }); }
       if (g('o_ext')) { g('o_ext').value = s.captureExtensions.join(', '); g('o_min').value = s.captureMinSizeKB || 0; g('o_capall').checked = !!s.captureAll; g('o_excl').value = (s.excludeSites || []).join('\n'); }
+      if (g('o_browsers')) fillBrowsers();
+      if (g('o_folder')) g('o_folder').addEventListener('click', () => api()('openExtensionFolder'));
       if (g('o_tcopy')) g('o_tcopy').addEventListener('click', async () => { await api()('copyText', br.token); window.App.toast({ kind: 'ok', title: t('o_copied') }); });
+    };
+    const fillBrowsers = async () => {
+      const box = $('#o_browsers', body); if (!box) return;
+      const list = await api()('browsers');
+      box.innerHTML = list.length ? '' : `<div class="hint">${esc(t('b_none'))}</div>`;
+      for (const b of list) {
+        const row = h(`<div class="item2" style="display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg)"><b style="flex:1">${esc(b.name)}</b></div>`);
+        const btn = h(`<button class="btn ${b.published ? 'cta' : ''} sm" ${b.published ? '' : 'disabled'}>${esc(b.published ? t('b_install') : t('b_unpub'))}</button>`);
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          try { const r = await api()('installExtension', b.id); window.App.toast({ kind: r.ok ? 'ok' : 'bad', title: r.ok ? t('b_ok') : t('b_fail'), sub: r.ok ? '' : String(r.reason || '') }); } catch (e) { window.App.toast({ kind: 'bad', title: t('b_fail'), sub: String(e.message).slice(0, 140) }); }
+          btn.disabled = false;
+        });
+        row.appendChild(btn); box.appendChild(row);
+      }
     };
     const show = (i) => { gather(); cur = i; body.innerHTML = pages[i](); fill(); $$('.tabs button', ctl.el).forEach((b, j) => b.classList.toggle('on', j === i)); };
     const ctl = open({ title: t('o_title'), icon: icon_('settings', 22), body, wide: true, tabs: tabNames, buttons: [

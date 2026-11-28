@@ -1,0 +1,42 @@
+name: Publish browser extension
+# Manual: needs the maintainer's store accounts (repository secrets). Nothing runs without them.
+on:
+  workflow_dispatch:
+    inputs:
+      chrome: { description: 'Publish to Chrome Web Store', type: boolean, default: true }
+      firefox: { description: 'Sign with AMO (unlisted XPI, attached to the run)', type: boolean, default: true }
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: node scripts/build-extension.js
+      - name: Lint Firefox build
+        run: npx web-ext lint --source-dir dist/extension/firefox
+      - name: Chrome Web Store upload + publish
+        if: ${{ inputs.chrome && env.CHROME_REFRESH_TOKEN != '' }}
+        env:
+          CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+          EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+          CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+        run: npx chrome-webstore-upload-cli@3 upload --source dist/extension/thamara-dm-chrome.zip --extension-id "$EXTENSION_ID" --client-id "$CLIENT_ID" --client-secret "$CLIENT_SECRET" --refresh-token "$CHROME_REFRESH_TOKEN" --auto-publish
+      - name: Firefox AMO signing (unlisted)
+        if: ${{ inputs.firefox && env.AMO_JWT_ISSUER != '' }}
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: npx web-ext sign --source-dir dist/extension/firefox --channel unlisted --api-key "$AMO_JWT_ISSUER" --api-secret "$AMO_JWT_SECRET" --artifacts-dir dist/signed
+      - uses: actions/upload-artifact@v4
+        with:
+          name: thamara-dm-extension-packages
+          path: |
+            dist/extension/*.zip
+            dist/extension/*.xpi
+            dist/signed/*.xpi
+          if-no-files-found: warn

@@ -1,0 +1,7 @@
+{
+  "_comment": "Fill these in after the extension is published. The app's one-click installer uses them; until then it can only open the folder for manual loading.",
+  "chrome":  { "id": "", "updateUrl": "https://clients2.google.com/service/update2/crx", "page": "" },
+  "edge":    { "id": "", "updateUrl": "https://edge.microsoft.com/extensionwebstorebase/v1/crx", "page": "" },
+  "brave":   { "id": "", "updateUrl": "https://clients2.google.com/service/update2/crx", "page": "" },
+  "firefox": { "id": "dm@thamara.tech", "xpi": "", "page": "" }
+}

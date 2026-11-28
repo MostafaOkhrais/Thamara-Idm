@@ -125,6 +125,17 @@ const api = {
   dropzone: (on) => toggleDropzone(on),
   readClipboard: () => clipboard.readText(),
   copyText: (t) => clipboard.writeText(String(t)),
+  browsers: () => {
+    const inst = require('./extension-installer'); const store = inst.loadStore();
+    return inst.detectBrowsers().map((b) => ({ ...b, published: b.id === 'firefox' ? !!(store.firefox && store.firefox.xpi) : !!(store[b.id] && store[b.id].id) }));
+  },
+  installExtension: async (id) => {
+    const inst = require('./extension-installer'); const store = inst.loadStore();
+    const r = await inst.install(id, { store });
+    if (!r.ok && r.openPage) shell.openExternal(r.openPage);
+    return r;
+  },
+  openExtensionFolder: () => shell.openPath(app.isPackaged ? path.join(process.resourcesPath, 'extension') : path.join(__dirname, '..', 'extension')),
   openExternal: (u) => { if (/^https?:\/\//.test(u)) shell.openExternal(u); },
   dropUrls: (urls) => {
     const list = (urls || []).filter((u) => /^https?:\/\//i.test(String(u))).slice(0, 5000);
