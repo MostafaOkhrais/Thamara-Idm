@@ -23,7 +23,7 @@ function createServer() {
       if (req.headers.authorization !== 'Basic ' + Buffer.from('u:p').toString('base64')) { res.writeHead(401); return res.end(); }
     }
     let key = { '/big.bin': 'big', '/auth.bin': 'small', '/small.bin': 'small', '/norange.bin': 'big', '/nohead.bin': 'big',
-      '/drop.bin': 'big', '/changing.bin': state.changed ? 'changing2' : 'changing', '/slow.bin': 'big', '/cd.bin': 'small', '/limit.bin': 'big', '/unknown.bin': 'small', '/dl.zip': 'big', '/video.mp4': 'big' }[p];
+      '/drop.bin': 'big', '/changing.bin': state.changed ? 'changing2' : 'changing', '/slow.bin': 'big', '/cd.bin': 'small', '/limit.bin': 'big', '/unknown.bin': 'small', '/dl.zip': 'big', '/video.mp4': 'big', '/lie.bin': 'big' }[p];
     if (!key) { res.writeHead(404); return res.end(); }
     const body = files[key];
     const etag = `"${key}"`;
@@ -37,7 +37,8 @@ function createServer() {
     let start = 0, end = body.length - 1, status = 200;
     const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
     let ifRangeOk = !req.headers['if-range'] || req.headers['if-range'] === etag || req.headers['if-range'] === headers['Last-Modified'];
-    if (m && !norange && ifRangeOk) {
+    const lie = p === '/lie.bin' && req.method === 'GET';
+    if (m && !norange && ifRangeOk && !lie) {
       start = parseInt(m[1], 10);
       end = m[2] ? Math.min(parseInt(m[2], 10), body.length - 1) : body.length - 1;
       if (start >= body.length) { res.writeHead(416, { 'Content-Range': `bytes */${body.length}` }); return res.end(); }

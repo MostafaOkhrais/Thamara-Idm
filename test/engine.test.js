@@ -71,6 +71,33 @@ test('server without range support falls back to a single connection', async () 
   await m.shutdown(); await srv.close();
 });
 
+test('server advertises ranges but answers 200 to ranged GET: falls back to single connection (no hang)', async () => {
+  const { srv, m, root } = await setup();
+  const id = await m.add({ url: srv.base + '/lie.bin', connections: 4 });
+  const s = await waitFor(m, id);
+  assert.equal(s.status, 'completed', s.error);
+  assert.equal(s.resumable, false);
+  assert.equal(sha(readOut(root, s)), sha(srv.files.big));
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(m._runningCount(), 0);
+  await m.shutdown(); await srv.close();
+});
+
+test('fallback download can be paused and resumed without a stale connection blocking it', async () => {
+  const { srv, m, root } = await setup();
+  srv.state.throttle['/lie.bin'] = 30;
+  const id = await m.add({ url: srv.base + '/lie.bin', connections: 4 });
+  await new Promise((r) => setTimeout(r, 700));
+  await m.pause(id);
+  assert.equal(m.get(id).status, 'paused');
+  assert.equal(m.get(id).segments.filter((x) => x.active).length, 0);
+  srv.state.throttle['/lie.bin'] = 0;
+  m.start(id);
+  const s = await waitFor(m, id);
+  assert.equal(sha(readOut(root, s)), sha(srv.files.big));
+  await m.shutdown(); await srv.close();
+});
+
 test('unknown content-length streams until the end', async () => {
   const { srv, m, root } = await setup();
   const id = await m.add({ url: srv.base + '/unknown.bin' });

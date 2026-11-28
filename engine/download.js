@@ -323,7 +323,7 @@ class Download extends EventEmitter {
   _remaining(seg) { return seg.end < 0 ? Infinity : seg.end - seg.pos + 1; }
 
   _schedule() {
-    if (this.stopped || !this._done) return;
+    if (this.stopped || !this._done || this._restarting) return;
     const r = this.rec;
     // 1) start pending segments
     while (this.workers.size < this._maxConns) {
@@ -355,7 +355,12 @@ class Download extends EventEmitter {
     this._worker(w)
       .catch((e) => {
         if (this.stopped || e.aborted || w.killed) return;
-        if (e instanceof RestartSingle) return this._restartSingle();
+        if (e instanceof RestartSingle) {
+          // Drop this worker *before* restarting, otherwise _restartSingle would wait on it forever.
+          this.workers.delete(w);
+          this._restartSingle();
+          return;
+        }
         if (this._done) this._done({ error: e });
       })
       .finally(() => {
@@ -373,15 +378,19 @@ class Download extends EventEmitter {
   async _restartSingle() {
     if (this._restarting) return;
     this._restarting = true;
-    for (const w of this.workers) this._killWorker(w);
-    // wait for workers to unwind
-    while (this.workers.size) await new Promise((r) => setTimeout(r, 10));
-    const r = this.rec;
-    r.acceptRanges = false;
-    r.segments = [{ start: 0, end: r.size >= 0 ? r.size - 1 : -1, pos: 0, tries: 0 }];
-    this._maxConns = 1;
-    this._restarting = false;
-    this.samples = [];
+    try {
+      for (const w of this.workers) this._killWorker(w);
+      // wait for the other workers to unwind (bounded, they were just destroyed)
+      for (let i = 0; this.workers.size && i < 500; i++) await new Promise((r) => setTimeout(r, 10));
+      if (this.stopped) return;
+      const r = this.rec;
+      r.acceptRanges = false;
+      r.segments = [{ start: 0, end: r.size >= 0 ? r.size - 1 : -1, pos: 0, tries: 0 }];
+      this._maxConns = 1;
+      this.samples = [];
+    } finally {
+      this._restarting = false;
+    }
     this._schedule();
   }
 
