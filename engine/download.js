@@ -98,7 +98,7 @@ class Download extends EventEmitter {
       resumable: !!r.acceptRanges, connections: this.workers.size, maxConnections: r.connections,
       createdAt: r.createdAt, completedAt: r.completedAt || null, lastTry: r.lastTry || null,
       description: r.description || '', type: r.type || 'http', speedLimit: r.speedLimit || 0,
-      mime: r.contentType || null, retries: r.retries || 0, expired: !!r.expired, autoRetries: r.autoRetries || 0,
+      mime: r.contentType || null, retries: r.retries || 0, queueId: r.queueId || 'main', expired: !!r.expired, autoRetries: r.autoRetries || 0,
       segments: (r.segments || []).map((s) => ({ start: s.start, end: s.end, pos: s.pos, active: this._isActive(s) })),
     };
   }
@@ -500,11 +500,14 @@ class Download extends EventEmitter {
       seg.pos = seg.start; // a non-ranged GET always starts at the beginning
     }
     w.lastData = Date.now();
-    const { res, req } = await net.open(r.finalUrl || r.url, { ...this._netOpts(), headers });
+    const isFtp = /^ftp:/i.test(r.finalUrl || r.url);
+    const { res, req, statusCode: ftpStatus } = isFtp
+      ? await require('./ftp').open(r.finalUrl || r.url, { pos: ranged ? seg.pos : 0, auth: this.rec.auth, timeout: this._netOpts().timeout })
+      : await net.open(r.finalUrl || r.url, { ...this._netOpts(), headers });
     w.lastData = Date.now();
     w.res = res;
     w.req = req;
-    const sc = res.statusCode;
+    const sc = isFtp ? ftpStatus : res.statusCode;
     if (sc >= 400 || sc === 416) {
       res.resume();
       const e = new net.HttpError(sc);
@@ -515,7 +518,7 @@ class Download extends EventEmitter {
       if (sc >= 400 && sc < 500 && ![408, 425, 429].includes(sc)) e.fatal = true;
       throw e;
     }
-    if (ranged) {
+    if (ranged && !isFtp) {
       if (sc === 200) {
         // server ignored the range, or the file changed under If-Range
         res.destroy();

@@ -391,3 +391,35 @@ test('resumeOnStart: downloads running at shutdown continue on next launch', asy
   assert.equal(sha(readOut(root, s)), sha(srv.files.big));
   await srv.close();
 });
+
+test('multiple queues: starting one queue leaves the other untouched', async () => {
+  const { srv, m } = await setup({ maxConcurrent: 3 });
+  const qb = m.addQueue('B');
+  const a = await m.add({ url: srv.base + '/small.bin', start: false, queue: true, fileName: 'a.bin' });
+  const b = await m.add({ url: srv.base + '/small.bin', start: false, queue: true, fileName: 'b.bin', queueId: qb });
+  m.startQueue(qb);
+  assert.equal((await waitFor(m, b)).status, 'completed');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(m.get(a).status, 'queued', 'main queue not started');
+  m.startQueue('main');
+  assert.equal((await waitFor(m, a)).status, 'completed');
+  await m.shutdown(); await srv.close();
+});
+
+test('site logins are applied automatically to matching hosts', async () => {
+  const { srv, m, root } = await setup({ siteLogins: [{ host: '127.0.0.1', user: 'u', pass: 'p' }] });
+  const id = await m.add({ url: srv.base + '/auth.bin' });
+  const s = await waitFor(m, id);
+  assert.equal(s.status, 'completed', s.error);
+  assert.equal(sha(readOut(root, s)), sha(srv.files.small));
+  await m.shutdown(); await srv.close();
+});
+
+test('mirrors: when the main URL fails permanently, the download continues from a mirror', async () => {
+  const { srv, m, root } = await setup({ autoRetryMax: 0 });
+  const id = await m.add({ url: srv.base + '/404', mirrors: [srv.base + '/small.bin'], fileName: 'mirrored.bin' });
+  const s = await waitFor(m, id, ['completed']);
+  assert.equal(s.status, 'completed', s.error);
+  assert.equal(sha(readOut(root, s)), sha(srv.files.small));
+  await m.shutdown(); await srv.close();
+});

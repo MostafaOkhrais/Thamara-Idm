@@ -64,7 +64,7 @@
       { label: t('d_ok'), kind: 'cta', close: false, disabledWhileRunning: true, onClick: async () => {
         const err = $('#err', body); err.hidden = true;
         let urls = ta.value.split(/\s*\n\s*/).map((s) => s.trim()).filter(Boolean);
-        if (!urls.length || urls.some((u) => !/^https?:\/\/\S+$/i.test(u))) { err.textContent = t('d_invalid'); err.hidden = false; return false; }
+        if (!urls.length || urls.some((u) => !/^(https?|ftp):\/\/\S+$/i.test(u))) { err.textContent = t('d_invalid'); err.hidden = false; return false; }
         const auth = $('#au', body).value ? { user: $('#au', body).value, pass: $('#ap', body).value } : null;
         if ($('#batch', body).checked) {
           let all = [];
@@ -106,7 +106,9 @@
       <div class="field"><label>${esc(t('d_saveTo'))}</label><div class="inline"><input type="text" id="dir" class="in ltr" value="${esc(info.dir)}"><button class="btn" id="browse">${esc(t('d_browse'))}</button></div></div>
       <div class="row2"><div class="field"><label>${esc(t('d_desc'))}</label><input type="text" id="desc"></div>
         <div class="field"><label>${esc(t('d_conns'))}</label><select id="conns">${[1, 2, 4, 8, 16, 24, 32].map((n) => `<option ${n === settings.connections ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
-      <div class="field"><label>${esc(t('d_checksum'))}</label><input type="text" id="sum" class="in mono" spellcheck="false"></div></div>`);
+      <div class="field"><label>${esc(t('d_checksum'))}</label><input type="text" id="sum" class="in mono" spellcheck="false"></div>
+      <div class="row2"><div class="field"><label>${esc(t('q_sel'))}</label><select id="qsel">${(settings.queues || []).map((q) => `<option value="${q.id}">${esc(q.name[I18N.lang] || q.name.en)}</option>`).join('')}</select></div></div>
+      <div class="field"><label>${esc(t('mir'))}</label><textarea id="mir" class="ltr" spellcheck="false" style="min-height:56px"></textarea></div></div>`);
     $('#cat', body).addEventListener('change', async (e) => {
       const c = cats.find((x) => x.id === e.target.value);
       $('#dir', body).value = settings.autoCategorize ? (c.dir || (settings.downloadRoot + '/' + c.folder)) : settings.downloadRoot;
@@ -115,7 +117,8 @@
     const collect = (start) => ({
       url, auth, headers, type, start, queue: !start,
       fileName: $('#fname', body).value.trim() || undefined, dir: $('#dir', body).value.trim() || undefined, category: $('#cat', body).value,
-      description: $('#desc', body).value, connections: Number($('#conns', body).value),
+      description: $('#desc', body).value, connections: Number($('#conns', body).value), queueId: $('#qsel', body).value,
+      mirrors: $('#mir', body).value.split(/\s+/).filter((u) => /^https?:\/\//i.test(u)),
       checksum: $('#sum', body).value.trim() ? { algo: 'sha256', value: $('#sum', body).value.trim() } : null,
     });
     const nameChanged = () => $('#fname', body).value.trim() !== info.fileName;
@@ -213,6 +216,14 @@
     draw();
   }
 
+  function queueDialog() {
+    const body = h(`<div class="field"><label>${esc(t('q_name'))}</label><input type="text" id="qn"></div>`);
+    open({ title: t('q_new'), icon: icon_('queue', 22), body, buttons: [
+      { label: t('d_cancel') },
+      { label: t('d_ok'), kind: 'cta', onClick: async () => { const n = $('#qn', body).value.trim(); if (!n) return false; await api()('addQueue', n); } },
+    ] });
+  }
+
   // ---------- Refresh address ----------
   function refreshDialog(id) {
     const body = h(`<div style="display:flex;flex-direction:column;gap:14px"><div class="hint">${esc(t('rf_hint'))}</div>
@@ -241,6 +252,8 @@
         <label class="check"><input type="checkbox" id="o_notif"> ${esc(t('o_notif'))}</label>
         <label class="check"><input type="checkbox" id="o_startup"> ${esc(t('o_startup'))}</label>
         <label class="check"><input type="checkbox" id="o_tray"> ${esc(t('o_tray'))}</label>
+        <label class="check"><input type="checkbox" id="o_drop"> ${esc(t('o_drop'))}</label>
+        <div class="field"><label>${esc(t('o_logins'))}</label><textarea id="o_logins" class="ltr" spellcheck="false" style="min-height:70px"></textarea></div>
         <div class="field"><label>${esc(t('o_post'))}</label><input type="text" id="o_post" class="in ltr" placeholder="clamscan %FILE%"></div>`,
       () => `
         <div class="row3"><div class="field"><label>${esc(t('o_connN'))}</label><select id="o_conn">${[1, 2, 4, 8, 12, 16, 24, 32].map((n) => `<option>${n}</option>`).join('')}</select></div>
@@ -282,7 +295,8 @@
     const gather = () => {
       const g = (id) => $('#' + id, body);
       if (!g) return;
-      if (g('o_lang')) { s.language = g('o_lang').value; s.theme = g('o_theme').value; s.clipboardMonitor = g('o_clip').checked; s.notifications = g('o_notif').checked; s.runOnStartup = g('o_startup').checked; s.closeToTray = g('o_tray').checked; s.postCommand = g('o_post').value.trim(); }
+      if (g('o_lang')) { s.language = g('o_lang').value; s.theme = g('o_theme').value; s.clipboardMonitor = g('o_clip').checked; s.notifications = g('o_notif').checked; s.runOnStartup = g('o_startup').checked; s.closeToTray = g('o_tray').checked; s.showDropzone = g('o_drop').checked;
+        s.siteLogins = g('o_logins').value.split(/\n/).map((l) => l.trim().split(/\s+/)).filter((p) => p.length >= 3).map((p) => ({ host: p[0], user: p[1], pass: p.slice(2).join(' ') })); s.postCommand = g('o_post').value.trim(); }
       if (g('o_conn')) { s.connections = Number(g('o_conn').value); s.maxConcurrent = Number(g('o_maxc').value); s.speedLimit = Math.max(0, Number(g('o_speed').value) || 0); s.retries = Number(g('o_retries').value); s.timeout = Number(g('o_timeout').value); s.userAgent = g('o_ua').value.trim(); s.stallSeconds = Number(g('o_stall').value) || 15; s.autoRetryMax = Number(g('o_ar').value); s.resumeOnStart = g('o_rs').checked;
         s.proxy = { enabled: g('o_proxy').checked, host: g('o_phost').value.trim(), port: Number(g('o_pport').value) || 0, user: g('o_puser').value, pass: g('o_ppass').value }; }
       if (g('o_root')) { s.downloadRoot = g('o_root').value.trim(); s.autoCategorize = g('o_autocat').checked; }
@@ -290,7 +304,7 @@
     };
     const fill = () => {
       const g = (id) => $('#' + id, body);
-      if (g('o_lang')) { g('o_lang').value = s.language; g('o_theme').value = s.theme; g('o_clip').checked = s.clipboardMonitor; g('o_notif').checked = s.notifications; g('o_startup').checked = !!s.runOnStartup; g('o_tray').checked = s.closeToTray !== false; g('o_post').value = s.postCommand || ''; }
+      if (g('o_lang')) { g('o_lang').value = s.language; g('o_theme').value = s.theme; g('o_clip').checked = s.clipboardMonitor; g('o_notif').checked = s.notifications; g('o_startup').checked = !!s.runOnStartup; g('o_tray').checked = s.closeToTray !== false; g('o_drop').checked = !!s.showDropzone; g('o_logins').value = (s.siteLogins || []).map((l) => `${l.host} ${l.user} ${l.pass}`).join('\n'); g('o_post').value = s.postCommand || ''; }
       if (g('o_conn')) { g('o_conn').value = String(s.connections); g('o_maxc').value = s.maxConcurrent; g('o_speed').value = s.speedLimit; g('o_retries').value = s.retries; g('o_timeout').value = s.timeout; g('o_ua').value = s.userAgent || ''; g('o_stall').value = s.stallSeconds || 15; g('o_ar').value = s.autoRetryMax; g('o_rs').checked = s.resumeOnStart !== false;
         g('o_proxy').checked = s.proxy.enabled; g('o_phost').value = s.proxy.host; g('o_pport').value = s.proxy.port || ''; g('o_puser').value = s.proxy.user || ''; g('o_ppass').value = s.proxy.pass || ''; }
       if (g('o_root')) { g('o_root').value = s.downloadRoot; g('o_autocat').checked = s.autoCategorize; g('o_browse').addEventListener('click', async () => { const f = await api()('pickFolder'); if (f) g('o_root').value = f; }); }
@@ -380,5 +394,5 @@
     timer = setInterval(() => { left--; if (left <= 0) { clearInterval(timer); api()('powerExecute', action); ctl.close(); } else upd(); }, 1000);
   }
 
-  window.Dialogs = { open, confirmDlg, addDialog, fileInfoDialog, progressDialog, linksDialog, refreshDialog, optionsDialog, schedulerDialog, grabberDialog, powerDialog };
+  window.Dialogs = { open, confirmDlg, addDialog, fileInfoDialog, progressDialog, queueDialog, linksDialog, refreshDialog, optionsDialog, schedulerDialog, grabberDialog, powerDialog };
 })();

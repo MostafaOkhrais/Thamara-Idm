@@ -11,7 +11,7 @@ const TEST = !!process.env.THAMARA_TEST;
 if (process.env.THAMARA_DATA) app.setPath('userData', process.env.THAMARA_DATA);
 if (!TEST && !app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 
-let win = null, tray = null, manager = null, bridge = null, quitting = false, lastClip = '';
+let dropWin = null, win = null, tray = null, manager = null, bridge = null, quitting = false, lastClip = '';
 const assets = (f) => path.join(__dirname, '..', 'assets', f);
 
 function send(ev, data) { if (win && !win.isDestroyed()) win.webContents.send(ev, data); }
@@ -58,6 +58,23 @@ function createTray() {
   tray.on('click', showWindow);
 }
 
+function toggleDropzone(on) {
+  if (!on) { if (dropWin && !dropWin.isDestroyed()) dropWin.close(); dropWin = null; return false; }
+  if (dropWin && !dropWin.isDestroyed()) return true;
+  const { screen } = require('electron');
+  const wa = screen.getPrimaryDisplay().workArea;
+  dropWin = new BrowserWindow({
+    width: 92, height: 92, x: wa.x + wa.width - 120, y: wa.y + wa.height - 130, frame: false, transparent: true, resizable: false,
+    alwaysOnTop: true, skipTaskbar: true, hasShadow: false, show: false, title: 'Thamara DropZone',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
+  });
+  dropWin.setMenu(null);
+  dropWin.loadFile(path.join(__dirname, '..', 'ui', 'dropzone.html'));
+  dropWin.once('ready-to-show', () => dropWin.showInactive());
+  dropWin.on('closed', () => { dropWin = null; });
+  return true;
+}
+
 function ownDownload(id) {
   const s = manager.get(id);
   if (!s) throw new Error('unknown download');
@@ -76,9 +93,12 @@ const api = {
   pause: (id) => manager.pause(id),
   pauseAll: () => manager.pauseAll(),
   enqueue: (id) => manager.enqueue(id),
-  startQueue: () => manager.startQueue(),
-  stopQueue: () => manager.stopQueue(),
-  queueState: () => manager.queueRunning,
+  startQueue: (id) => manager.startQueue(id),
+  stopQueue: (id) => manager.stopQueue(id),
+  queueState: () => manager.queueState(),
+  addQueue: (name) => manager.addQueue(name),
+  removeQueue: (id) => manager.removeQueue(id),
+  setQueue: (id, q) => manager.setQueue(id, q),
   remove: (id, deleteFile) => manager.remove(id, { deleteFile: !!deleteFile }),
   redownload: (id) => manager.redownload(id),
   refreshUrl: (id, url, headers) => manager.refreshUrl(id, url, headers),
@@ -92,9 +112,16 @@ const api = {
   openFile: async (id) => { const s = ownDownload(id); if (s.status === 'completed') return shell.openPath(path.join(s.dir, s.fileName)); },
   showInFolder: (id) => { const s = ownDownload(id); const f = path.join(s.dir, s.fileName + (s.status === 'completed' ? '' : '.thamara')); shell.showItemInFolder(fs.existsSync(f) ? f : s.dir); },
   pickFolder: async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }); return r.canceled ? null : r.filePaths[0]; },
+  dropzone: (on) => toggleDropzone(on),
   readClipboard: () => clipboard.readText(),
   copyText: (t) => clipboard.writeText(String(t)),
   openExternal: (u) => { if (/^https?:\/\//.test(u)) shell.openExternal(u); },
+  dropUrls: (urls) => {
+    const list = (urls || []).filter((u) => /^https?:\/\//i.test(String(u))).slice(0, 5000);
+    showWindow();
+    if (list.length === 1) send('add-request', { url: list[0], kind: 'download' }); else if (list.length) send('links-request', { urls: list });
+  },
+  showMain: () => showWindow(),
   powerExecute: (action) => require('./power').execute(action),
   quit: () => { quitting = true; app.quit(); },
   version: () => app.getVersion(),
@@ -107,6 +134,7 @@ ipcMain.handle('api', async (_e, name, ...args) => {
 
 function applySettingsSideEffects() {
   try { app.setLoginItemSettings({ openAtLogin: !!manager.settings.runOnStartup }); } catch (_) { /* unsupported */ }
+  if (manager.settings.showDropzone) toggleDropzone(true); else toggleDropzone(false);
 }
 
 function isCapturable(u) {
@@ -160,6 +188,7 @@ async function boot() {
   createWindow();
   if (!TEST) createTray();
   applySettingsSideEffects();
+  if (manager.settings.showDropzone) toggleDropzone(true);
   startClipboardWatch();
 }
 

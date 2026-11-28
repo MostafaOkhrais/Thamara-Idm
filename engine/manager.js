@@ -34,6 +34,8 @@ const DEFAULT_SETTINGS = {
   notifications: true,
   captureExtensions: ['zip', 'rar', '7z', 'gz', 'tgz', 'bz2', 'xz', 'tar', 'iso', 'img', 'exe', 'msi', 'msix', 'dmg', 'pkg', 'deb', 'rpm', 'apk', 'appimage', 'jar', 'pdf', 'epub', 'mp3', 'm4a', 'wav', 'flac', 'ogg', 'mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v', 'mpg', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'csv', 'torrent', 'bin'],
   captureMinSizeKB: 0,
+  queues: [{ id: 'main', name: { ar: 'الطابور الرئيسي', en: 'Main queue' } }],
+  siteLogins: [], // [{ host, user, pass }] applied automatically to matching hosts
   captureAll: false,      // capture every http(s) download, not just the listed types
   excludeSites: [],       // hosts the extension must never intercept (suffix match)
   runOnStartup: false,
@@ -52,6 +54,7 @@ class Manager extends EventEmitter {
     this.globalLimiter = new Limiter(0);
     this.takenPaths = new Set();
     this.queueRunning = false;
+    this.runningQueues = new Set();
     this.schedules = [];
     this._saveTimer = null;
     this._lastScheduleKey = {};
@@ -153,6 +156,7 @@ class Manager extends EventEmitter {
   async probe(url, opts = {}) {
     const s = this.settings;
     const info = await probe(url, {
+      auth: this.loginFor(url),
       ...opts,
       proxy: s.proxy.enabled ? s.proxy : null,
       userAgent: opts.userAgent || s.userAgent || undefined,
@@ -168,7 +172,7 @@ class Manager extends EventEmitter {
    */
   async add(o) {
     const url = String(o.url || '').trim();
-    if (!/^https?:\/\//i.test(url)) throw new Error('Unsupported or invalid URL');
+    if (!/^(https?|ftp):\/\//i.test(url)) throw new Error('Unsupported or invalid URL');
     const isHls = o.type === 'hls' || /\.m3u8(\?|$)/i.test(url);
     let fileName = o.fileName ? sanitizeName(o.fileName) : fileNameFrom({ url });
     if (isHls && !o.fileName) fileName = fileName.replace(/\.m3u8?$/i, '') + '.ts';
@@ -177,10 +181,10 @@ class Manager extends EventEmitter {
       id: newId(), url, finalUrl: null, fileName, fileNameLocked: !!o.fileName,
       dir: o.dir || this.categoryDir(category), category, categoryLocked: !!o.category, dirLocked: !!o.dir,
       size: -1, status: 'paused', error: null, etag: null, lastModified: null, acceptRanges: false,
-      segments: [], headers: o.headers || {}, auth: o.auth || null,
+      segments: [], headers: o.headers || {}, auth: o.auth || this.loginFor(url),
       connections: Math.max(1, Math.min(MAX_CONNECTIONS, o.connections || this.settings.connections)),
       speedLimit: o.speedLimit || 0, createdAt: Date.now(), description: o.description || '',
-      queued: false, type: isHls ? 'hls' : 'http', checksum: o.checksum || null, overwrite: !!o.overwrite,
+      queued: false, queueId: o.queueId || 'main', mirrors: (o.mirrors || []).filter((u) => /^https?:\/\//i.test(u)), mirrorTries: 0, type: isHls ? 'hls' : 'http', checksum: o.checksum || null, overwrite: !!o.overwrite,
       downloadedBytes: 0,
     };
     if (o.start === false) {
@@ -236,21 +240,56 @@ class Manager extends EventEmitter {
     this._pump();
   }
 
-  startQueue() { this.queueRunning = true; this.emit('queue', this.queueRunning); this._pump(); }
+  startQueue(id = 'main') {
+    this.runningQueues.add(id);
+    this.queueRunning = this.runningQueues.size > 0;
+    this.emit('queue', this.queueState());
+    this._pump();
+  }
 
-  async stopQueue() {
-    this.queueRunning = false;
-    this.emit('queue', this.queueRunning);
+  async stopQueue(id) {
+    if (id) this.runningQueues.delete(id); else this.runningQueues.clear();
+    this.queueRunning = this.runningQueues.size > 0;
+    this.emit('queue', this.queueState());
+  }
+
+  queueState() { return { running: this.queueRunning, queues: [...this.runningQueues] }; }
+
+  addQueue(name) {
+    const id = newId();
+    this.settings.queues = [...this.settings.queues, { id, name: { ar: name, en: name } }];
+    this.saveSettings().catch(() => {});
+    this.emit('settings', this.settings);
+    return id;
+  }
+
+  async removeQueue(id) {
+    if (id === 'main') return;
+    this.settings.queues = this.settings.queues.filter((q) => q.id !== id);
+    for (const d of this.downloads.values()) if (d.rec.queueId === id) d.rec.queueId = 'main';
+    this.runningQueues.delete(id);
+    await this.saveSettings();
+    this.emit('settings', this.settings);
+  }
+
+  setQueue(id, queueId) { const d = this.downloads.get(id); if (d) { d.rec.queueId = queueId; this._scheduleSave(); this.emit('update', d.snapshot()); } }
+
+  loginFor(url) {
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      const l = (this.settings.siteLogins || []).find((x) => x.host && (host === x.host.toLowerCase() || host.endsWith('.' + x.host.toLowerCase())));
+      return l ? { user: l.user, pass: l.pass } : null;
+    } catch (_) { return null; }
   }
 
   _runningCount() { return [...this.downloads.values()].filter((d) => d.running).length; }
 
   _pump() {
-    if (!this.queueRunning) return;
+    if (!this.runningQueues.size) return;
     let free = this.settings.maxConcurrent - this._runningCount();
     for (const d of this.downloads.values()) {
       if (free <= 0) break;
-      if (d.rec.queued && !d.running && d.rec.status === 'queued') { d.rec.queued = false; d.start(); free--; }
+      if (d.rec.queued && !d.running && d.rec.status === 'queued' && this.runningQueues.has(d.rec.queueId || 'main')) { d.rec.queued = false; d.start(); free--; }
     }
   }
 
@@ -326,14 +365,26 @@ class Manager extends EventEmitter {
       dl._retryTimer = setTimeout(() => { dl._retryTimer = null; if (dl.rec.status === 'retrying') dl.start(); }, delay);
       if (dl._retryTimer.unref) dl._retryTimer.unref();
     } else if (snap.status === 'error') {
-      this.emit('failed', snap);
+      if (!this._tryMirror(dl)) this.emit('failed', snap);
     }
     this._pump();
-    if (this.queueRunning && this._runningCount() === 0 && ![...this.downloads.values()].some((d) => d.rec.status === 'queued')) {
+    if (this.runningQueues.size && this._runningCount() === 0 && ![...this.downloads.values()].some((d) => d.rec.status === 'queued' && this.runningQueues.has(d.rec.queueId || 'main'))) {
+      this.runningQueues.clear();
       this.queueRunning = false;
-      this.emit('queue', false);
+      this.emit('queue', this.queueState());
       this.emit('queue-finished');
     }
+  }
+
+  /** On permanent failure, rotate to the next mirror (same size/ETag required, progress is kept). */
+  _tryMirror(dl) {
+    const r = dl.rec;
+    if (!r.mirrors || !r.mirrors.length || (r.mirrorTries || 0) >= r.mirrors.length * 2) return false;
+    r.mirrorTries = (r.mirrorTries || 0) + 1;
+    const next = r.mirrors.shift();
+    r.mirrors.push(r.url);
+    this.refreshUrl(dl.id, next).catch(() => { dl._setStatus('error'); this.emit('failed', dl.snapshot()); });
+    return true;
   }
 
   _runPostCommand(dl) {
@@ -372,12 +423,12 @@ class Manager extends EventEmitter {
         this._lastScheduleKey[s.id + 's'] = stamp;
         this.activeSchedule = s;
         this.emit('schedule-start', s);
-        this.startQueue();
+        this.startQueue(s.queueId || 'main');
       }
       if (s.stopTime && s.stopTime === hhmm && this._lastScheduleKey[s.id + 'e'] !== stamp) {
         this._lastScheduleKey[s.id + 'e'] = stamp;
         this.emit('schedule-stop', s);
-        this.stopQueue();
+        this.stopQueue(s.queueId || 'main');
         this.pauseAll();
       }
     }

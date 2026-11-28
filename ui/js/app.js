@@ -45,7 +45,7 @@
     { id: 'remove', icon: 'trash', label: 'remove', run: () => removeSelected(), needs: 'sel' },
     { id: 'removeDone', icon: 'clean', label: 'removeDone', run: removeCompleted },
     { sep: true },
-    { id: 'startQueue', icon: 'queuePlay', label: 'startQueue', run: () => api('startQueue') },
+    { id: 'startQueue', icon: 'queuePlay', label: 'startQueue', run: () => api('startQueue', state.filter.type === 'queue' ? (state.filter.id || 'main') : 'main') },
     { id: 'stopQueue', icon: 'queueStop', label: 'stopQueue', run: () => api('stopQueue') },
     { id: 'scheduler', icon: 'clock', label: 'scheduler', run: () => Dialogs.schedulerDialog() },
     { id: 'grabber', icon: 'grabber', label: 'grabber', run: () => Dialogs.grabberDialog() },
@@ -76,7 +76,7 @@
     let arr = [...state.downloads.values()].filter((d) => {
       if (f.type === 'unfinished' && isDone(d)) return false;
       if (f.type === 'finished' && !isDone(d)) return false;
-      if (f.type === 'queue' && !(d.queued || d.status === 'queued')) return false;
+      if (f.type === 'queue' && !((d.queued || d.status === 'queued') && (!f.id || (d.queueId || 'main') === f.id))) return false;
       if (f.type === 'cat' && d.category !== f.id) return false;
       if (q && !(d.fileName.toLowerCase().includes(q) || d.url.toLowerCase().includes(q) || (d.description || '').toLowerCase().includes(q))) return false;
       return true;
@@ -110,11 +110,16 @@
     html += node('all', 'all', t('cat_all'), c.all, f.type === 'all', 'data-f="all"');
     html += node('unf', 'unfinished', t('cat_unfinished'), c.unfinished, f.type === 'unfinished', 'data-f="unfinished"');
     html += node('fin', 'checkCircle', t('cat_finished'), c.finished, f.type === 'finished', 'data-f="finished"');
-    html += node('q', 'queue', t('cat_queue'), c.queue, f.type === 'queue', 'data-f="queue"');
+    for (const q of state.settings.queues || []) {
+      const n = [...state.downloads.values()].filter((d) => (d.queued || d.status === 'queued') && (d.queueId || 'main') === q.id).length;
+      html += node('q' + q.id, 'queue', q.name[I18N.lang] || q.name.en, n, f.type === 'queue' && (f.id || 'main') === q.id, `data-f="queue" data-id="${q.id}"`);
+    }
+    html += `<button class="node" id="addQueue">${window.icon('add', 20)}<span>${esc(t('q_new'))}</span></button>`;
     html += `<h6>${esc(t('sec_cats'))}</h6>`;
     for (const cat of state.settings.categories) html += node(cat.id, CAT_ICON[cat.id] || 'file', cat.name[I18N.lang], c.cat[cat.id] || 0, f.type === 'cat' && f.id === cat.id, `data-f="cat" data-id="${cat.id}"`);
     $('#tree').innerHTML = html;
-    $$('#tree .node').forEach((n) => n.addEventListener('click', () => { state.filter = { type: n.dataset.f, id: n.dataset.id }; state.selected.clear(); renderTree(); renderList(); updateToolbar(); }));
+    $('#addQueue').addEventListener('click', () => Dialogs.queueDialog());
+    $$('#tree .node[data-f]').forEach((n) => n.addEventListener('click', () => { state.filter = { type: n.dataset.f, id: n.dataset.id }; state.selected.clear(); renderTree(); renderList(); updateToolbar(); }));
   }
 
   // ---------- list ----------
@@ -272,7 +277,7 @@
   window.addEventListener('drop', (e) => {
     e.preventDefault(); dragDepth = 0; veil.classList.remove('show');
     const txt = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '';
-    const urls = txt.split(/\r?\n/).map((s) => s.trim()).filter((s) => /^https?:\/\//i.test(s));
+    const urls = txt.split(/\r?\n/).map((s) => s.trim()).filter((s) => /^(https?|ftp):\/\//i.test(s));
     if (urls.length) Dialogs.addDialog(urls.join('\n'));
   });
 
@@ -287,7 +292,7 @@
   window.thamara.on('update', (d) => { const prev = state.downloads.get(d.id); upsert(d); if (!prev || prev.status !== d.status || prev.fileName !== d.fileName) { renderTree(); renderList(); } else if (!patchRow(d)) renderList(); renderStatus(); });
   window.thamara.on('progress', (d) => { upsert(d); patchRow(d); renderStatus(); });
   window.thamara.on('removed', (id) => { state.downloads.delete(id); state.selected.delete(id); renderTree(); renderList(); renderStatus(); updateToolbar(); });
-  window.thamara.on('queue', (v) => { state.queueRunning = !!v; renderStatus(); });
+  window.thamara.on('queue', (v) => { state.queueRunning = !!(v && v.running); state.runningQueues = new Set((v && v.queues) || []); renderTree(); renderStatus(); });
   window.thamara.on('settings', (s) => { state.settings = s; renderStatus(); });
   window.thamara.on('completed', (d) => toast({ kind: 'ok', title: t('t_done'), sub: d.fileName, actions: [{ label: t('m_open'), onClick: () => api('openFile', d.id) }, { label: t('m_folder'), onClick: () => api('showInFolder', d.id) }], timeout: 9000 }));
   window.thamara.on('failed', (d) => toast({ kind: 'bad', title: t('t_failed'), sub: `${d.fileName} — ${d.error || ''}`, timeout: 9000 }));
@@ -317,7 +322,7 @@
   window.App = { state, toast, openProgress, progressRenderers };
   (async function boot() {
     state.settings = await api('settings');
-    state.queueRunning = await api('queueState');
+    state.queueRunning = (await api('queueState')).running;
     for (const d of await api('list')) state.downloads.set(d.id, d);
     applyTheme(); applyLang();
     const q = new URLSearchParams(location.search);
